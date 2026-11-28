@@ -1,3 +1,12 @@
+// NOT WIRED INTO THE APP - dead code, kept for reference only. The real
+// entry point is `App.tsx` (no "OLD" suffix) - confirmed via a repo-wide
+// search: nothing anywhere, including this file itself, references the
+// string "AppOLD", so nothing imports it. It predates unrelated routing/
+// screen changes made to the real App.tsx since. If you're using this file
+// to answer "what screens does the app route between today" or "what does
+// App.tsx import," check the real App.tsx instead - do not treat this file
+// as authoritative for current routing, imports, or gating behavior.
+// Rename, delete, or actually wire this in - don't leave it looking live.
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import GlobalHeader, { AppPage } from './components/GlobalHeader';

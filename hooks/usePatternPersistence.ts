@@ -3,8 +3,18 @@ import type { User } from '@supabase/supabase-js';
 import { PatternConfig, DualGrid, DEFAULT_PATTERN_NAME } from '../types/pattern';
 import { storageGet, storageSet, storageRemove, STORAGE_KEYS } from '../utils/storage';
 import { savePattern, formatPatternNumber, isPatternNameTaken, deletePattern } from '../utils/patterns';
+import { computeFamilyAwareValidity } from '../utils/familyAwareValidity';
 
 type NameStatus = 'idle' | 'checking' | 'available' | 'taken' | 'error';
+
+// Post-save validity summary for SavedModal (components/BuildScreenModals.tsx).
+// Deliberately NOT a gate - see chat: Save always persists regardless of this
+// result. Only affects which message SavedModal shows, and mirrors the same
+// stepLimitReached distinction BuildCenterScreen.tsx's own gate uses
+// (utils/patternValidityV2.ts's PatternValidityResultV2: stepLimitReached
+// means "inconclusive," not "confidently disproven" - a real contradiction
+// is valid:false with stepLimitReached:false).
+export type SavedValidity = { valid: boolean; stepLimitReached: boolean };
 
 // Everything to do with loading/saving/naming/deleting this pattern -
 // hydrating from local storage on mount, debounced autosave, the two
@@ -35,6 +45,7 @@ export function usePatternPersistence(
   const [showSaveAsNewModal, setShowSaveAsNewModal] = useState(false);
   const [saveAsNewName, setSaveAsNewName] = useState('');
   const [showSavedModal, setShowSavedModal] = useState(false);
+  const [savedValidity, setSavedValidity] = useState<SavedValidity | null>(null);
   const [isSavingCloud, setIsSavingCloud] = useState(false);
   const [cloudSaveError, setCloudSaveError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -116,6 +127,20 @@ export function usePatternPersistence(
     onConfigChange({ ...config, palette: newPalette, colorCount: newColorCount, updatedAt: Date.now() });
   }
 
+  // Runs once per Save/Save As New click, never live while painting (see
+  // chat: computePatternValidityV2 can take up to its 500,000-step cap on
+  // complex/periodic patterns - a few real seconds - so this deliberately
+  // does NOT run on the debounced autosave effect above or on every paint
+  // stroke, only here, synchronously, right before the Saved modal shows).
+  // Does not affect whether the save itself succeeds - see handleSave/
+  // handleSaveAsNew below, both of which call this only after their own
+  // save already completed (or failed - a failed cloud sync doesn't stop
+  // this, since the local save still happened either way).
+  function runPostSaveValidityCheck() {
+    const familyAware = computeFamilyAwareValidity(dualGrid, palette);
+    setSavedValidity({ valid: familyAware.valid, stepLimitReached: familyAware.renderData.stepLimitReached });
+  }
+
   async function handleSave() {
     // Local save always happens first, and always succeeds - this is the
     // part the offline-first design depends on, and it's never blocked by
@@ -146,6 +171,7 @@ export function usePatternPersistence(
     setIsSavingCloud(false);
 
     if (error) setCloudSaveError(error);
+    runPostSaveValidityCheck();
     setShowSavedModal(true);
   }
 
@@ -204,6 +230,7 @@ export function usePatternPersistence(
     // untouched.
     setName(finalConfig.name);
     onConfigChange(finalConfig);
+    runPostSaveValidityCheck();
     setShowSavedModal(true);
   }
 
@@ -237,6 +264,7 @@ export function usePatternPersistence(
     showSaveAsNewModal, setShowSaveAsNewModal,
     saveAsNewName, setSaveAsNewName, saveAsNewNameStatus,
     showSavedModal, setShowSavedModal,
+    savedValidity,
     handlePaletteChange, handleSavePress, openSaveAsNew, handleSaveAsNew, handleDeletePattern,
   };
 }

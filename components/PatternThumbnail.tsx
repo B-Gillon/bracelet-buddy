@@ -11,6 +11,25 @@ import { useTheme } from '../context/ThemeContext';
 // it shrink to fit any card size without recomputing the geometry.
 const CELL_SIZE = 40;
 
+// fitWidth mode (see below) divides a fixed pixel width evenly across
+// however many main columns the pattern has, with no cap - fine for a
+// normal-width pattern, but a narrow one (e.g. a real saved pattern with
+// only 2 main columns) blew this up to 200+px per diamond, and since
+// height scales with the SAME effectiveDiamondSize (renderedHeight =
+// mainRows * effectiveDiamondSize), the whole image ballooned to 1000+px
+// tall - confirmed against real pattern #000026 (cols:2, rows:4), which is
+// exactly what made Build Center's detail preview and My Designs' modal
+// preview (screens/MyDesignsScreen.tsx, which has no maxHeight/scroll on
+// its modal card) unusable - the image alone pushed the modal's buttons
+// off-screen with no way to reach them. This cap only ever makes the
+// rendered image SMALLER than fitWidth for narrow patterns - both existing
+// callers already wrap this component in an `alignItems: 'center'` View,
+// so a narrower-than-fitWidth result just centers cleanly, no caller
+// changes needed. First set to 80 (matching 480 / 6 main columns, pattern
+// #000024's comfortable size) - user feedback on the actual rendered result
+// was that 80 still looked too big, about 60% too big, so this is 80 * 0.6.
+const MAX_FIT_DIAMOND_SIZE = 48;
+
 export default function PatternThumbnail({
   dualGrid,
   diamondSize = 15,
@@ -50,7 +69,9 @@ export default function PatternThumbnail({
   const fullMainCols = fullMainRows > 0 ? dualGrid.main[0].length : 0;
   if (fullMainRows === 0 || fullMainCols === 0) return null;
 
-  const effectiveDiamondSize = fitWidth != null ? fitWidth / fullMainCols : diamondSize;
+  const effectiveDiamondSize = fitWidth != null
+    ? Math.min(fitWidth / fullMainCols, MAX_FIT_DIAMOND_SIZE)
+    : diamondSize;
 
   const isCropped = fitWidth == null && maxCols != null && fullMainCols > maxCols;
   const mainCols  = isCropped ? maxCols! : fullMainCols;

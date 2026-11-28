@@ -197,7 +197,7 @@ export default function BuildInstructionView({
   // (shouldn't happen once the pattern is fully valid) and falls back to
   // the honest "unconfirmed" dashed rendering.
   const lines = useMemo(() => {
-    const segs: { key: string; d: string; color: string; confirmed: boolean; done: boolean }[] = [];
+    const segs: { key: string; d: string; color: string; confirmed: boolean; certain: boolean; done: boolean }[] = [];
     for (let i = 0; i < rows.length - 1; i++) {
       const row = rows[i];
       const nextRow = rows[i + 1];
@@ -211,7 +211,8 @@ export default function BuildInstructionView({
         for (const targetPos of candidates) {
           const target = nextRow.knots[targetPos];
           const targetX = knotX(nextRow.pass, targetPos);
-          const resolvedColor = validity.edges[edgeKey(i, knot.displayPos, targetPos)];
+          const key = edgeKey(i, knot.displayPos, targetPos);
+          const resolvedColor = validity.edges[key];
           const color = resolvedColor ?? UNCONFIRMED_COLOR;
           const confirmed = resolvedColor != null;
           segs.push({
@@ -221,6 +222,14 @@ export default function BuildInstructionView({
             d: `M ${x} ${y} C ${x} ${midY}, ${targetX} ${midY}, ${targetX} ${nextY}`,
             color,
             confirmed,
+            // Provably the only possible color, versus one valid option
+            // among several picked by tie-break preference - see
+            // patternValidity.ts's ValidityResult.certainEdges. A real
+            // mistake, caught by testing: presenting a tie-broken pick as
+            // an unqualified certainty when a different color was, in
+            // fact, equally valid. Rendered lighter below so that
+            // distinction is visible instead of repeated.
+            certain: validity.certainEdges.has(key),
             done: doneSet.has(row.index) && doneSet.has(nextRow.index),
           });
         }
@@ -265,6 +274,12 @@ export default function BuildInstructionView({
           <Text style={s.legendTxt}>dashed = a second string ties in here too, exact color not shown</Text>
         </View>
       )}
+      {!hideHeader && (
+        <View style={s.legendRow}>
+          <View style={s.legendFaded} />
+          <Text style={s.legendTxt}>faded solid = one valid color among a few possible - not the only answer</Text>
+        </View>
+      )}
 
       <View style={s.container}>
         <View style={[s.marginCol, { height: totalHeight }]}>
@@ -299,7 +314,14 @@ export default function BuildInstructionView({
             <Svg width={diagramWidth} height={totalHeight} style={StyleSheet.absoluteFill}>
               {/* Confirmed lines drawn first, unconfirmed (dashed) on top -
                   keeps the dashes visible instead of getting buried under
-                  a solid strand that happens to cross the same path. */}
+                  a solid strand that happens to cross the same path.
+                  Among confirmed lines, ones that are only ONE of several
+                  equally valid answers (tie-broken, not provably unique)
+                  render slightly faded - a real mistake got caught by
+                  testing where a tie-broken color was presented as an
+                  unqualified certainty when a different color was, in
+                  fact, just as valid; this is how that stays visible
+                  instead of getting hidden again. */}
               {lines.filter(l => l.confirmed).map(line => (
                 <Path
                   key={line.key}
@@ -308,7 +330,7 @@ export default function BuildInstructionView({
                   strokeWidth={5}
                   fill="none"
                   strokeLinecap="round"
-                  opacity={line.done ? 0.3 : 1}
+                  opacity={line.done ? 0.3 : (line.certain ? 1 : 0.55)}
                 />
               ))}
               {lines.filter(l => !l.confirmed).map(line => (
@@ -445,6 +467,13 @@ function makeStyles(theme: Theme) {
       borderTopWidth: 2,
       borderStyle: 'dashed',
       borderColor: '#8a8a94',
+    },
+    legendFaded: {
+      width: 22,
+      height: 0,
+      borderTopWidth: 3,
+      borderColor: theme.textMuted,
+      opacity: 0.55,
     },
     legendTxt: { fontSize: 11, color: theme.textFaint, fontStyle: 'italic' },
 

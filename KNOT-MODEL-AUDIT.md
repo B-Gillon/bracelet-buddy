@@ -1,0 +1,49 @@
+# Knot-Model Audit: swap/hold framing vs. current code
+
+Scope: this is an audit only, no code changed. Triggered by a request to model forward/backward/forward-backward/backward-forward knots explicitly; before doing that, we verified the physical claim itself (via theneonteaparty.com's knot guide, a primary source) and it doesn't support a 4-way independent permutation model. Forward and backward knots produce the identical strand-order effect - a swap of the working and interior strand's positions - differing only in which direction you're sweeping across the row. Forward-backward and backward-forward likewise share one effect - no swap, the working strand returns to its starting side - used to form a pivot/point where the sweep direction reverses. So there are two physical **effects** (swap, hold) and a separate **direction** axis (which way the sweep is going), not four independent knot types. This note audits `utils/patternValidityV2.ts`, `utils/knotInstructions.ts`, `utils/patternSimulation.ts`, and `utils/patternFamilyDetection.ts` against that corrected framing.
+
+## 1. Does `{own, hidden}` already capture the swap effect?
+
+Yes, and correctly. At every real knot, `UnifiedSolver` treats the two strings present as a set `{own, hidden}` (own = painted/visible, hidden = derived). When `own !== hidden`, a bijectivity check (`propagateFrom`'s "Bijectivity check" block, `patternValidityV2.ts:643-677`) enforces that a knot's two incoming edges carry *distinct* values from that set, and separately that its two outgoing edges do too - i.e. two strings genuinely enter and two genuinely leave, matching the physical rule. Critically, the solver does **not** hardcode which child gets `own` and which gets `hidden` - that's derived from surrounding evidence (neighbor colors, constraint propagation) rather than assumed. This is actually *more* correct than a fixed "own always crosses to the opposite side" rule would be, since a real bracelet can use either a forward or backward knot at any given position depending on which way that row is being swept, and the solver shouldn't bake in an assumption the pattern itself doesn't require.
+
+## 2. Where is sweep direction represented, and is it separate from color/identity propagation?
+
+Direction exists in two independent places today, and in both it's a one-way, read-only annotation - never an input to what colors get computed.
+
+- **Rendering layer** (`knotInstructions.ts`): `InstructionKnot.arrow: 'left' | 'right'`, computed by `computeArrowsFromEdges` (preferred - reads directly off the *already-solved* edge graph) or `computeArrows` (fallback heuristic, color-comparison only, used when no resolved graph is available). Either way this is downstream of solving, not an input to it.
+- **Search-ordering layer** (`patternValidityV2.ts`'s new `directionHint`): used only to choose which candidate the search tries *first* at a choice point. A wrong hint costs extra backtracking steps, never a wrong answer - verified in the prior session via real pattern data (general and directed searches agree on `valid` every time).
+
+Neither path lets direction override or seed color evidence. `RowTechniques` (which is where a manually-authored direction would live) is not read by `computePatternValidityV2`/`computePatternValidityV2Directed` at all - confirmed those functions take only `dualGrid` and `palette`. In practice this is moot for real data anyway: `row_techniques` is empty for all 25 saved patterns in the database, so every real pattern goes through the derived-arrow paths, never a manual override.
+
+**Conclusion: direction is already a separate axis from color/identity propagation, in both places it exists.** This is not a gap.
+
+## 3. Is "hold" already represented?
+
+Partially, in two different layers that don't talk to each other:
+
+- **In the solver**: `own === hidden` (`setMembers.length === 1`) is a distinct, already-handled case (`propagateFrom:706-709` sets every edge to `own` directly, no ambiguity). Physically this means the two strings present at that knot happen to share a color.
+- **In the construction/technique layer**: `RowTechnique: { type: 'chevron', splitCol }` and `patternSimulation.ts`'s `applyChevron` model a genuine pivot - the position at `splitCol` doesn't move, while the rest of that row's positions rotate toward it from either side. This is a real "hold" transformation, but it lives in a completely separate, currently-unwired experimental file (`patternSimulation.ts`, used only by the isolated `TechniqueLabScreen.tsx`) that operates on a flat, main-row-only string array - not the real lattice, and not connected to `patternValidityV2.ts` in any way (confirmed in `familyAwareValidity.ts`'s own header: this was a deliberate scope decision, not an oversight).
+
+The gap: the solver's `own === hidden` state can't distinguish *why* the two strings match - a genuine structural hold (forward-backward/backward-forward knot) versus two different strands that simply happen to share a dye color at a swap knot. Both collapse to the identical solver state today. This has **zero effect on validity or the colors/edges the app reports** (the physical rule only cares about which colors are present, not which specific string carries them) - it would only matter if something wanted to *label* a knot's type (forward vs. forward-backward) as a claim derived from the general solver, and nothing currently does that.
+
+## 4. Conflations, checked one at a time
+
+- **Knot label vs. physical effect**: real, but coarse rather than broken. `RowTechnique.type: 'diagonal' | 'chevron'` is a *row-level* macro label for an overall visual technique, not a per-knot classification. A chevron row isn't "every knot holds" - `applyChevron` rotates two partitions in opposite directions around one shared pivot, so most knots in that row still swap; only the pivot position genuinely holds. Calling the row-level label "chevron" versus "diagonal" doesn't map 1:1 onto every knot's individual swap/hold status within that row. Worth naming, not urgent to fix (nothing currently reads `RowTechnique.type` as a per-knot physical claim - it's a display/fallback-arrow selector only, and unused on all real saved patterns).
+- **Direction vs. permutation**: not conflated - see section 2.
+- **Rendered arrow vs. solver state**: mostly clean, one residual risk. `computeArrowsFromEdges` (preferred, used by every real caller today, `BuildInstructionViewV2.tsx` included) is correctly one-way: solved graph &rarr; arrow. The `computeArrows` fallback heuristic (used only when no resolved graph is passed) derives an arrow from raw color comparison independent of the solver, and could in principle disagree with what the solver would say in ambiguous cases (this exact class of bug was hit and fixed once already, per that file's own "UPDATE 2" comment documenting a ~1-in-10 disagreement rate before the fix). The fallback path is dead code in practice today (both real screens pass resolved edges), but it's still a reachable path for any future caller that doesn't.
+- **Color evidence vs. strand-identity state**: real and is the actual core gap. The solver only ever tracks colors (`hidden: (string|null)[][]`, `edgeValue: Map<string,string>`) - never a persistent per-strand ID. Two different physical strands sharing a dye color are indistinguishable. This is the direct cause of point 3's ambiguity. It's worth noting this gap is *not* what caused the diagonal-lattice boundary/wraparound incompatibility found two turns ago - that experiment used fully distinct labels (A-E) standing in for strands, i.e. it already had perfect strand-identity resolution, and still hit a structural dead end at the row boundary. So building a strand-identity layer would not, on its own, fix that; the boundary problem is a lattice-topology gap (no edge exists connecting one main-row edge position to the opposite one two rows back), not an identity-tracking gap.
+
+## 5. Smallest correctness fixes that don't require architecture change
+
+None are urgent bugs - the model has been extensively verified against real pattern data throughout this project and is sound for what it currently promises (validity, colors, edges). Two optional, low-risk items if you want them later:
+
+- Document the `own === hidden` ambiguity (structural hold vs. coincidental same color) directly in `patternValidityV2.ts`'s header, so a future reader doesn't assume the solver already disambiguates it.
+- Leave the `computeArrows` fallback heuristic alone rather than "fixing" it now - it has no live caller, so there's nothing to verify a fix against; flag it as dead-but-reachable in a comment if useful.
+
+Neither requires touching the solver's actual logic.
+
+## 6. Recommendation
+
+**A rewrite is not justified right now.** The two physical effects the corrected framing calls for (swap, hold) are already correctly modeled - swap via `own !== hidden` with bijectivity enforcement, hold via `own === hidden` - and direction is already a genuinely separate axis in both places it exists, never conflated with color evidence for any real pattern. The one real gap (no persistent strand identity, so coincidental-same-color swaps and genuine holds look identical) has no effect on anything the app currently computes or displays, and does not explain or fix the diagonal fast path's known lattice-boundary limitation, which is a separate, already-diagnosed geometry problem.
+
+If a future feature specifically wants to *label* knots by type (show "this is a forward-backward knot" in the UI, for instance), that would justify adding a thin strand-identity layer on top of the existing color-based solver - but that's new, additive work motivated by a concrete feature, not a correctness fix to what exists today. No new search algorithm, fast path, or diagnostics layer is needed to close a gap that isn't actually there.

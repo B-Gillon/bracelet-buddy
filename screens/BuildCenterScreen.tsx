@@ -13,9 +13,9 @@ import {
 } from '../utils/patterns';
 import { useBuildProgress } from '../hooks/useBuildProgress';
 import PatternThumbnail from '../components/PatternThumbnail';
-import BuildInstructionView from '../components/BuildInstructionView';
+import BuildInstructionView from '../components/BuildInstructionViewV2';
 import TraceableInstructionView from '../components/TraceableInstructionView';
-import { computePatternValidity } from '../utils/patternValidity';
+import { computeFamilyAwareValidity } from '../utils/familyAwareValidity';
 import { storageGet, storageSet, STORAGE_KEYS } from '../utils/storage';
 
 // Picker-mode card grid uses the same diamond-math-derived sizing as My
@@ -28,6 +28,40 @@ const THUMBNAIL_WIDTH = CARD_MAX_COLS * CARD_DIAMOND_SIZE;
 const CARD_WIDTH = THUMBNAIL_WIDTH + CARD_PADDING * 2;
 
 const DETAIL_PREVIEW_WIDTH = 480;
+
+// Copy-to-clipboard for the Practice Tracing export block below and the
+// debug pattern-data export - no clipboard package is installed in this
+// project yet (see package.json), so this uses the web Clipboard API
+// directly with an execCommand fallback for older browsers, rather than
+// adding a new dependency for two debug-only buttons. Native (iOS/Android)
+// has no code path here since both APIs are web-only - harmless no-op there.
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to the execCommand fallback below
+    }
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 // What "Yes, Build It!" (which already has the just-saved config/grid in
 // memory) and a picker selection (which only has a clientId, and needs a
@@ -106,10 +140,25 @@ export default function BuildCenterScreen({
     useBuildProgress(user, target?.clientId ?? null);
 
   // Open-gate check - only runs once we actually have grid data (detail
-  // mode). Same algorithm Design Center's Save uses (utils/patternValidity),
-  // so "can't save without warning" and "can't open here" are always
-  // perfectly consistent with each other.
-  const validity = useMemo(() => (detailGrid ? computePatternValidity(detailGrid) : null), [detailGrid]);
+  // mode). Routes through utils/familyAwareValidity.ts: if the pattern's
+  // main-row colors exactly match the 'diagonal' constructive technique
+  // (utils/patternFamilyDetection.ts), this runs computePatternValidityV2Directed
+  // (same lattice/solver as the general path, search ordered by the known
+  // direction instead of plain palette order - see that function's header
+  // for why this is the real diagonal-specific path rather than a
+  // relabeled general result, and for real step-count evidence). Otherwise
+  // (any 'none' reason), this is byte-for-byte the same as a direct
+  // computePatternValidityV2 call - see familyAwareValidity.ts's own header
+  // and its test file for the checked (not just claimed) guarantee that the
+  // non-diagonal path is unchanged. This IS the live V2 family-aware gate -
+  // there is no separate "Design Center Save" validity check anywhere in
+  // the app; Design Center (BuildScreen.tsx) only runs validity for its own
+  // debounced live-paint highlighting, and that call still uses V1
+  // (utils/patternValidity.ts), which is a separate, legitimate use case.
+  const familyAware = useMemo(
+    () => (detailGrid && detailConfig ? computeFamilyAwareValidity(detailGrid, detailConfig.palette) : null),
+    [detailGrid, detailConfig]
+  );
 
   // "Practice Tracing" split view (see chat) - a manual, unassisted twin
   // of this same diagram where every line starts blank and you fill it in
@@ -118,6 +167,30 @@ export default function BuildCenterScreen({
   // buildProgress already uses) so leaving and coming back keeps your work.
   const [showTracePuzzle, setShowTracePuzzle] = useState(false);
   const [traceGuesses, setTraceGuesses] = useState<Record<string, string>>({});
+  const [traceCopied, setTraceCopied] = useState(false);
+
+  async function handleCopyTraceGuesses() {
+    const ok = await copyTextToClipboard(JSON.stringify(traceGuesses));
+    if (ok) {
+      setTraceCopied(true);
+      setTimeout(() => setTraceCopied(false), 1500);
+    }
+  }
+
+  // Debug-only export of the raw solver inputs for this pattern (see chat) -
+  // lets the source dualGrid/palette be pulled straight from what's actually
+  // driving the screen, instead of guessing at it or reconstructing it from
+  // Supabase columns by hand.
+  const [patternDataCopied, setPatternDataCopied] = useState(false);
+
+  async function handleCopyPatternData() {
+    if (!detailGrid || !detailConfig) return;
+    const ok = await copyTextToClipboard(JSON.stringify({ palette: detailConfig.palette, dualGrid: detailGrid }));
+    if (ok) {
+      setPatternDataCopied(true);
+      setTimeout(() => setPatternDataCopied(false), 1500);
+    }
+  }
 
   useEffect(() => {
     if (!target?.clientId) return;
@@ -264,6 +337,24 @@ export default function BuildCenterScreen({
               {detailConfig.cols} x {detailConfig.rows} - {detailConfig.colorCount} colors
             </Text>
 
+            {/* Pattern family classification (utils/familyAwareValidity.ts) -
+                always shown, regardless of which family (or none) was
+                detected, so this label's presence/absence isn't itself a
+                signal of anything - only its text is. */}
+            {familyAware && (
+              <Text style={s.familyLabel}>
+                {familyAware.source === 'diagonal'
+                  ? `🧵 Solved via diagonal fast path (direction: ${familyAware.direction}, ${familyAware.searchSteps} steps)`
+                  : `Pattern family: none (${familyAware.reason})`}
+              </Text>
+            )}
+
+            <TouchableOpacity style={s.debugCopyBtn} onPress={handleCopyPatternData}>
+              <Text style={s.debugCopyBtnTxt}>
+                {patternDataCopied ? 'Copied!' : '📋 Copy dualGrid + palette (debug)'}
+              </Text>
+            </TouchableOpacity>
+
             <View style={s.previewWrapper}>
               <PatternThumbnail
                 dualGrid={detailGrid}
@@ -272,24 +363,44 @@ export default function BuildCenterScreen({
               />
             </View>
 
-            {validity && !validity.valid && !showTracePuzzle ? (
+            {familyAware && !familyAware.valid && !showTracePuzzle ? (
               <View style={s.blockedWrapper}>
-                <Text style={s.blockedTitle}>This Pattern Can't Be Opened Yet</Text>
-                <Text style={s.blockedText}>
-                  This pattern can't be opened yet - it has a knotting conflict that needs to be
-                  fixed in Design Center first. You can still practice tracing it by hand below,
-                  though - that doesn't require it to be fully valid.
-                </Text>
-                <TouchableOpacity
-                  style={s.blockedBtn}
-                  onPress={() => onOpenInDesignCenter(target.clientId)}
-                >
-                  <Text style={s.blockedBtnTxt}>Fix in Design Center</Text>
-                </TouchableOpacity>
+                {familyAware.renderData.stepLimitReached ? (
+                  // Step-cap exhaustion, NOT a proven contradiction (see
+                  // utils/patternValidityV2.ts's own PatternValidityResultV2
+                  // doc comment: stepLimitReached means "inconclusive," not
+                  // "confidently disproven" - contradictions may be empty).
+                  // No "Fix in Design Center" button here since nothing was
+                  // actually proven wrong to go fix.
+                  <>
+                    <Text style={s.blockedTitle}>This Pattern Couldn't Be Fully Checked</Text>
+                    <Text style={s.blockedText}>
+                      This pattern is complex enough that we couldn't finish checking it - it
+                      might still be buildable, we just can't confirm it yet. You can practice
+                      tracing it by hand below in the meantime.
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={s.blockedTitle}>This Pattern Can't Be Opened Yet</Text>
+                    <Text style={s.blockedText}>
+                      This pattern can't be opened yet - it has a knotting conflict that needs to be
+                      fixed in Design Center first. You can still practice tracing it by hand below,
+                      though - that doesn't require it to be fully valid.
+                    </Text>
+                    <TouchableOpacity
+                      style={s.blockedBtn}
+                      onPress={() => onOpenInDesignCenter(target.clientId)}
+                    >
+                      <Text style={s.blockedBtnTxt}>Fix in Design Center</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
               </View>
             ) : !showTracePuzzle ? (
               <BuildInstructionView
                 dualGrid={detailGrid}
+                palette={detailConfig.palette}
                 rowTechniques={rowTechniques}
                 buildProgress={buildProgress}
                 onMarkRowDone={markRowDone}
@@ -355,6 +466,7 @@ export default function BuildCenterScreen({
                       <ScrollView horizontal>
                         <BuildInstructionView
                           dualGrid={detailGrid}
+                          palette={detailConfig.palette}
                           rowTechniques={rowTechniques}
                           buildProgress={[]}
                           onMarkRowDone={() => {}}
@@ -370,9 +482,14 @@ export default function BuildCenterScreen({
 
             {showTracePuzzle && Object.keys(traceGuesses).length > 0 && (
               <View style={s.exportWrapper}>
-                <Text style={s.splitPaneLabel}>
-                  Paste this to share what you traced (for review, not needed to keep working)
-                </Text>
+                <View style={s.exportHeaderRow}>
+                  <Text style={s.exportLabel}>
+                    Paste this to share what you traced (for review, not needed to keep working)
+                  </Text>
+                  <TouchableOpacity style={s.copyBtn} onPress={handleCopyTraceGuesses}>
+                    <Text style={s.copyBtnTxt}>{traceCopied ? 'Copied!' : 'Copy'}</Text>
+                  </TouchableOpacity>
+                </View>
                 <Text selectable style={s.exportText}>
                   {JSON.stringify(traceGuesses)}
                 </Text>
@@ -475,6 +592,27 @@ function makeStyles(theme: Theme) {
 
     previewWrapper: { alignItems: 'center', marginVertical: 20 },
 
+    familyLabel: {
+      alignSelf: 'center',
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.textFaint,
+      marginBottom: 8,
+      textAlign: 'center',
+    },
+
+    debugCopyBtn: {
+      alignSelf: 'center',
+      marginTop: 8,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 6,
+      paddingVertical: 4,
+      paddingHorizontal: 10,
+      backgroundColor: theme.surfaceMuted,
+    },
+    debugCopyBtnTxt: { fontSize: 11, fontWeight: '600', color: theme.textFaint },
+
     blockedWrapper: {
       alignItems: 'center',
       gap: 10,
@@ -521,6 +659,17 @@ function makeStyles(theme: Theme) {
       borderWidth: 1,
       borderColor: theme.border,
     },
+    exportHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
+    exportLabel: { flex: 1, fontSize: 12, fontWeight: '700', color: theme.textMuted },
+    copyBtn: {
+      borderWidth: 1,
+      borderColor: theme.purple,
+      borderRadius: 6,
+      paddingVertical: 4,
+      paddingHorizontal: 12,
+      backgroundColor: theme.purple,
+    },
+    copyBtnTxt: { fontSize: 12, fontWeight: '700', color: theme.textOnPurple },
     exportText: { fontSize: 11, color: theme.textSubtle, fontFamily: 'monospace' },
   });
 }

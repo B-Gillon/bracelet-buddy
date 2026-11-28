@@ -114,6 +114,7 @@ export default function BuildScreen({
     showSaveAsNewModal, setShowSaveAsNewModal,
     saveAsNewName, setSaveAsNewName, saveAsNewNameStatus,
     showSavedModal, setShowSavedModal,
+    savedValidity,
     handlePaletteChange, handleSavePress, openSaveAsNew, handleSaveAsNew, handleDeletePattern,
   } = usePatternPersistence(config, onConfigChange, onExit, user, dualGrid, palette, setPalette, setDualGrid);
 
@@ -1070,6 +1071,7 @@ export default function BuildScreen({
         <SavedModal
           visible={showSavedModal}
           cloudSaveError={cloudSaveError}
+          validity={savedValidity}
           onNotNow={() => setShowSavedModal(false)}
           onBuildIt={() => {
             setShowSavedModal(false);

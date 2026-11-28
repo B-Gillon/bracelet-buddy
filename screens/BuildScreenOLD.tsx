@@ -1,3 +1,13 @@
+// NOT WIRED INTO THE APP - dead code, kept for reference only. App.tsx
+// imports and renders `./screens/BuildScreen` (no "OLD" suffix); this file
+// has no importer anywhere in the codebase. It calls computePatternValidity
+// (V1) directly at its own call site, which happens to match current
+// BuildScreen.tsx's live-paint-highlighting use of V1 - but this file is
+// NOT proof of what the live screen does, since it predates unrelated
+// changes made to the real file since. If you're using this file to answer
+// "what does Design Center actually do today," check screens/BuildScreen.tsx
+// instead - confirmed live via App.tsx's import, not this one.
+// Rename, delete, or actually wire this in - don't leave it looking live.
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { PatternConfig, DualGrid } from '../types/pattern';

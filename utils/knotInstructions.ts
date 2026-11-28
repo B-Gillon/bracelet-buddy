@@ -197,6 +197,16 @@ export function resolveRowTechnique(
   return stored ?? getDefaultRowTechnique(knotCount);
 }
 
+// Stamps a per-knot arrow from a ROW-LEVEL technique label - see
+// RowTechnique's own "KNOWN COARSE LABELING" note in types/pattern.ts. For
+// 'chevron' this deliberately gives every position on one side of splitCol
+// the same arrow and every position on the other side the mirrored one; it
+// does not claim only the pivot knot is special (this function has no
+// swap-vs-hold concept at all, it only ever answers "which side did this
+// position's color arrive from"). Only reached as a fallback/default path
+// today - see resolveRowTechnique above and this file's own PREFERRED PATH
+// vs FALLBACK note - so this coarseness has no live caller to visibly
+// affect right now.
 function arrowForDisplayPos(technique: RowTechnique, displayPos: number): 'left' | 'right' {
   if (technique.type === 'diagonal') return technique.direction;
   return displayPos < technique.splitCol ? 'right' : 'left';

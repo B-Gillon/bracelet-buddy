@@ -41,6 +41,21 @@ export interface DualGrid {
 // row). A `null` entry means "use the computed centered-chevron default"
 // rather than storing the default explicitly for every row - keeps a
 // pattern's very first Build Center visit working with no backfill needed.
+//
+// KNOWN COARSE LABELING (audited, not a bug - see KNOT-MODEL-AUDIT.md):
+// `type` is a ROW-LEVEL macro label for an overall visual technique, not a
+// per-knot classification of the two physically distinct knot effects
+// (swap vs. hold - see the audit for where that distinction comes from). A
+// 'chevron' row isn't "every knot in this row holds" - only its own
+// `splitCol` pivot position genuinely holds; every other knot in that same
+// row still swaps, just rotating toward the pivot from one side or the
+// other (see utils/patternSimulation.ts's applyChevron). Harmless today:
+// nothing reads `RowTechnique.type` as a claim about any individual knot's
+// physical effect, and every real saved pattern currently has an empty
+// `row_techniques` column anyway (this type is exercised only by the
+// computed-default/fallback-arrow path, never a stored per-knot override).
+// Revisit only if a feature starts treating this type as a per-knot fact
+// rather than a row-level rendering/fallback selector.
 export type RowTechnique =
   | { type: 'diagonal'; direction: 'left' | 'right' }
   | { type: 'chevron'; splitCol: number };

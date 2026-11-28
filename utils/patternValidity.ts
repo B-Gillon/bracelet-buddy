@@ -68,13 +68,33 @@ export interface ValidityResult {
   // version) tie-broken - an edge missing from this map is genuinely
   // unresolved.
   edges: Record<string, string>;
+  // Which knots' hidden colors are PROVABLY the only possible answer
+  // (pure certain propagation - dots and their direct consequences),
+  // keyed "row:pos" - versus everything else in `hidden`, which was only
+  // settled by the search picking a candidate that led to SOME fully
+  // valid solution, not necessarily the ONLY one. Real mistake, caught by
+  // testing: stating a search-picked value as an absolute certainty when
+  // a different value was, in fact, equally valid. This is how that gets
+  // caught instead of repeated - a knot missing from this set might have
+  // more than one genuinely correct answer.
+  certainHidden: Set<string>;
+  // Same idea, for individual lines - keyed by the same edgeKey used in
+  // `edges`. An edge missing from this set was settled by tie-break
+  // preference among multiple options that were ALL fully valid, not
+  // because it was the only possible line color.
+  certainEdges: Set<string>;
 }
 
-// The shape BuildCenterScreen.tsx's open-gate (PATTERN-VALIDITY-PLAN.md
-// section 4) and Design Center's Save flow both call directly - works from
-// the painted DualGrid alone, deliberately ignoring RowTechniques, since
-// physical validity is a property of the colors themselves, not of
-// whichever technique was picked purely for arrow-direction display.
+// This is V1. The live Build Center open-gate does NOT call this file -
+// it calls computeFamilyAwareValidity (utils/familyAwareValidity.ts), which
+// routes to the V2 solver (utils/patternValidityV2.ts). The one live caller
+// of this file today is screens/BuildScreen.tsx's debounced live-paint
+// highlighting (PATTERN-VALIDITY-PLAN.md section 4) - a separate, legitimate
+// use case, not a "Save flow" (no save-time validity check exists anywhere
+// in the app; see hooks/usePatternPersistence.ts). Works from the painted
+// DualGrid alone, deliberately ignoring RowTechniques, since physical
+// validity is a property of the colors themselves, not of whichever
+// technique was picked purely for arrow-direction display.
 export interface PatternValidityResult {
   valid: boolean;
   contradictions: Contradiction[];
@@ -89,6 +109,13 @@ export interface PatternValidityResult {
   // computeContrastBorderColor below. Recomputed per-pattern rather than
   // hardcoded, so it can never accidentally match a palette color.
   invalidBorderColor: string;
+  // Which knots/lines in `hidden`/`edges` are PROVABLY the only possible
+  // answer, versus settled by tie-break preference among several equally
+  // valid options - see the note on ValidityResult above. Missing from
+  // this set doesn't mean wrong, it means "one valid answer among
+  // possibly more than one."
+  certainHidden: Set<string>;
+  certainEdges: Set<string>;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -161,7 +188,7 @@ function cellKeyFromInstructionPosition(rows: InstructionRow[], row: number, pos
 // wrong answer - that's the safe default while this gets rebuilt.
 export function computePatternValidity(dualGrid: DualGrid): PatternValidityResult {
   const rows = buildInstructionRows(dualGrid, null);
-  const { hidden, contradictions, edges } = resolveHiddenColorsFast(rows);
+  const { hidden, contradictions, edges, certainHidden, certainEdges } = resolveHiddenColorsFast(rows);
 
   const invalidCells = new Set<string>();
   for (const c of contradictions) {
@@ -176,7 +203,7 @@ export function computePatternValidity(dualGrid: DualGrid): PatternValidityResul
   const palette = Array.from(new Set(rows.flatMap(r => r.knots.map(k => k.color).filter((x): x is string => x != null))));
   const invalidBorderColor = computeContrastBorderColor(palette);
 
-  return { valid: contradictions.length === 0, contradictions, hidden, edges, invalidCells, invalidBorderColor };
+  return { valid: contradictions.length === 0, contradictions, hidden, edges, invalidCells, invalidBorderColor, certainHidden, certainEdges };
 }
 
 type Ref = { row: number; pos: number };
@@ -405,6 +432,35 @@ class IncrementalSolver {
 
     const setMembers = hid === own ? [own] : [own, hid];
 
+    // A non-solid knot with exactly ONE real neighbor on a side (the
+    // other candidate is a dot) has that single line immediately
+    // determined the moment both own and hidden are known - the dot
+    // already claims one specific member of {own, hidden}
+    // unconditionally, so the real neighbor's line has to be the other
+    // one. Forcing this HERE, in the core solver (not just later, after
+    // the whole search finishes), is what makes this constraint visible
+    // to the search itself - a knot whose own hidden color would
+    // conflict with this gets correctly rejected up front, through the
+    // same "an edge already has a different value" check right below,
+    // instead of the search picking that conflicting color anyway and
+    // only discovering the problem much later, too late to reconsider.
+    if (setMembers.length === 2) {
+      for (const [nbList, isIncomingSide] of [[this.incoming[row][pos], true], [this.outgoing[row][pos], false]] as const) {
+        const realNbs = nbList.filter(nb => this.isKnot[nb.row][nb.pos]);
+        if (realNbs.length !== 1) continue;
+        const dotNb = nbList.find(nb => !this.isKnot[nb.row][nb.pos]);
+        if (dotNb == null) continue;
+        const dotColor = this.colors[dotNb.row][dotNb.pos];
+        if (dotColor == null) continue;
+        const other = dotColor === own ? hid : own;
+        const key = isIncomingSide ? edgeKey(realNbs[0].row, realNbs[0].pos, pos) : edgeKey(row, pos, realNbs[0].pos);
+        if (this.edgeValue.get(key) === undefined) {
+          if (!this.setEdge(key, other, row, pos)) return false;
+          queue.push(realNbs[0]);
+        }
+      }
+    }
+
     // Track which set member each SIDE (incoming vs outgoing) has already
     // used - a real knot's two incoming edges must together be {own,
     // hidden}, ONE EACH, never both the same unless the knot is solid;
@@ -513,11 +569,22 @@ function allRealKnots(rows: InstructionRow[]): Ref[] {
 export function resolveHiddenColorsFast(rows: InstructionRow[]): ValidityResult {
   const solver = new IncrementalSolver(rows);
   if (solver.contradictions.length > 0) {
-    return { hidden: solver.hidden, contradictions: solver.contradictions, edges: Object.fromEntries(solver.edgeValue) };
+    return { hidden: solver.hidden, contradictions: solver.contradictions, edges: Object.fromEntries(solver.edgeValue), certainHidden: new Set(), certainEdges: new Set() };
   }
 
   const palette = Array.from(new Set(rows.flatMap(r => r.knots.map(k => k.color).filter((c): c is string => c != null))));
   const colors = rows.map(r => r.knots.map(k => k.color));
+  // Whatever's already resolved at this point came from pure, certain
+  // propagation (dots and their direct consequences) - genuinely forced,
+  // not a choice. Everything still in `knots` below can ONLY be settled
+  // by the search trying candidates, which is not the same as being
+  // provably unique - a real mistake was made stating a search-picked
+  // value as an absolute certainty when a different value was, in fact,
+  // an equally valid way to build the same pattern. Tracking this
+  // distinction here is how that gets caught instead of repeated.
+  const certainHidden = new Set(
+    allRealKnots(rows).filter(({ row, pos }) => solver.hidden[row][pos] != null).map(({ row, pos }) => `${row}:${pos}`)
+  );
   const knots = allRealKnots(rows).filter(({ row, pos }) => solver.hidden[row][pos] == null);
 
   function orderedCandidates(row: number, pos: number): string[] {
@@ -582,6 +649,49 @@ export function resolveHiddenColorsFast(rows: InstructionRow[]): ValidityResult 
       const dotColor = colors[r][p]!;
       for (const nb of neighborsOfSide(r, p, true)) finalEdges[keyForSide(r, p, true, nb)] = dotColor;
       for (const nb of neighborsOfSide(r, p, false)) finalEdges[keyForSide(r, p, false, nb)] = dotColor;
+    }
+  }
+
+  // A non-solid knot with exactly ONE real neighbor on a side (its other
+  // candidate is a dot) has that single line immediately determined too,
+  // not just the dot's own line - the dot already claims one specific
+  // member of {own, hidden} unconditionally (seeded just above), so the
+  // real neighbor's line has to be the other one. This case was
+  // genuinely missing entirely - a real knot's dot-adjacent line got set
+  // (from the dot's own seeding above), but nothing ever went on to
+  // determine the SEPARATE, still-distinct line from its real sibling to
+  // that same target, which is exactly the bug this was caught fixing.
+  for (let r = 0; r < rows.length; r++) {
+    for (let p = 0; p < widths[r]; p++) {
+      if (!isKnot[r][p] || colors[r][p] == null) continue;
+      const own = colors[r][p]!;
+      const hid = solver.hidden[r][p];
+      if (hid == null || hid === own) continue; // solid knots are handled by the sweep below directly
+      for (const incoming of [true, false]) {
+        const allNbs = neighborsOfSide(r, p, incoming);
+        const realNbs = allNbs.filter(nb => isKnot[nb.row][nb.pos]);
+        if (realNbs.length !== 1) continue;
+        const dotNb = allNbs.find(nb => !isKnot[nb.row][nb.pos]);
+        if (dotNb == null) continue;
+        const dotColor = colors[dotNb.row][dotNb.pos];
+        if (dotColor == null) continue;
+        const other = dotColor === own ? hid : own;
+        // Validate against the target before committing - the dot's
+        // certain contribution combined with this knot's own set can
+        // sometimes conflict with what the target actually needs (a real
+        // case: this knot is certainly forced to offer color X here, but
+        // the target's own requirements, decided independently, need
+        // something else). Blindly assigning anyway was a real bug,
+        // caught by testing - it produced a line whose color didn't even
+        // belong to the target knot's own two-color set. Leaving it
+        // honestly unresolved here is safe (nothing to backtrack, unlike
+        // inside the search itself) and correct - the target's own
+        // sweep/tie-break pass gets a fair chance to reconcile this
+        // properly instead of having a wrong answer forced on it first.
+        if (nbAcceptable(realNbs[0], incoming, other)) {
+          finalEdges[keyForSide(r, p, incoming, realNbs[0])] = other;
+        }
+      }
     }
   }
 
@@ -661,6 +771,12 @@ export function resolveHiddenColorsFast(rows: InstructionRow[]): ValidityResult 
     sweepGuard++;
   }
 
+  // Everything assigned up to this point came from certain propagation
+  // (dots, single-real-neighbor-plus-dot, or a joint check that found
+  // only ONE valid ordering) - genuinely forced, not a preference. Only
+  // the pass below picks among multiple orderings that were ALL valid.
+  const certainEdges = new Set(Object.keys(finalEdges));
+
   // Whatever's left is genuinely ambiguous even with every knot's pair
   // fully known - tie-break: prefer this knot's own color if a valid
   // full pairing uses it, else the darkest valid option. Same joint
@@ -687,8 +803,20 @@ export function resolveHiddenColorsFast(rows: InstructionRow[]): ValidityResult 
         if (unresolved.length === 1) {
           const nb = unresolved[0];
           const options = needed.filter(v => nbAcceptable(nb, incoming, v));
-          const chosen = options.includes(own) ? own : (options.sort((a, b) => relativeLuminance(a) - relativeLuminance(b))[0] ?? needed[0]);
-          if (chosen != null) finalEdges[keyForSide(r, p, incoming, nb)] = chosen;
+          if (options.length > 0) {
+            const chosen = options.includes(own) ? own : options.sort((a, b) => relativeLuminance(a) - relativeLuminance(b))[0];
+            finalEdges[keyForSide(r, p, incoming, nb)] = chosen;
+          }
+          // If options is empty, an earlier choice elsewhere already used
+          // up the only value this specific line could have carried -
+          // that's a sign something upstream should have been decided
+          // differently, not a reason to force an assignment anyway. A
+          // previous version did exactly that (falling back to
+          // needed[0] unconditionally) and it produced a real, wrong
+          // color that didn't even belong to this knot's own two-color
+          // set - caught by testing, not assumed. Leaving it honestly
+          // unresolved here is safer than asserting a color that's
+          // provably impossible.
           continue;
         }
 
@@ -715,7 +843,7 @@ export function resolveHiddenColorsFast(rows: InstructionRow[]): ValidityResult 
     }
   }
 
-  return { hidden: solver.hidden, contradictions: solver.contradictions, edges: finalEdges };
+  return { hidden: solver.hidden, contradictions: solver.contradictions, edges: finalEdges, certainHidden, certainEdges };
 }
 
 
@@ -921,7 +1049,15 @@ function resolveHiddenColorsCore(
     tryResolveEdges(row, pos);
   }
 
-  return { hidden, contradictions, edges: Object.fromEntries(edgeValue) };
+  // Pure propagation only, no search or tie-breaking anywhere in this
+  // function - whatever it resolves is genuinely certain by construction.
+  const certainHidden = new Set<string>();
+  for (let r = 0; r < hidden.length; r++) {
+    for (let p = 0; p < hidden[r].length; p++) {
+      if (hidden[r][p] != null) certainHidden.add(`${r}:${p}`);
+    }
+  }
+  return { hidden, contradictions, edges: Object.fromEntries(edgeValue), certainHidden, certainEdges: new Set(edgeValue.keys()) };
 }
 
 export function resolveHiddenColors(rows: InstructionRow[]): ValidityResult {

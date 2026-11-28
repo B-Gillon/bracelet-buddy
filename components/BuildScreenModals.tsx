@@ -176,10 +176,23 @@ export function SaveAsNewModal({
 }
 
 export function SavedModal({
-  visible, cloudSaveError, onNotNow, onBuildIt,
+  visible, cloudSaveError, validity, onNotNow, onBuildIt,
 }: {
   visible: boolean;
   cloudSaveError: string | null;
+  // Result of computeFamilyAwareValidity, run once on Save (see
+  // hooks/usePatternPersistence.ts's runPostSaveValidityCheck) - NOT a save
+  // gate, Save always succeeds regardless of this. null only in the instant
+  // before the first save's check has run. When valid is false, distinguish
+  // a proven contradiction (stepLimitReached: false - strong warning) from
+  // the solver simply running out of budget (stepLimitReached: true - soft
+  // warning, nothing was actually proven wrong) - same distinction
+  // BuildCenterScreen.tsx's open-gate makes for the same underlying reason.
+  // Optional (not just nullable) so the dead, unimported screens/
+  // BuildScreenOLD.tsx - which still imports SavedModal from this same live
+  // file, see DEBUGGING-NOTES.md - doesn't pick up a new required-prop type
+  // error from this change; its call site just renders with no warning line.
+  validity?: { valid: boolean; stepLimitReached: boolean } | null;
   onNotNow: () => void;
   // Navigates straight to that pattern's Build Center page now - this used
   // to just flip to a "Coming Soon" panel in-place, back when Build Center
@@ -188,6 +201,9 @@ export function SavedModal({
 }) {
   const { theme } = useTheme();
   const s = useMemo(() => makeStyles(theme), [theme]);
+
+  const strongWarning = validity != null && !validity.valid && !validity.stepLimitReached;
+  const softWarning = validity != null && !validity.valid && validity.stepLimitReached;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onNotNow}>
@@ -201,6 +217,20 @@ export function SavedModal({
               ? "We'll sync it online once you're connected again. Want to build this bracelet now?"
               : 'Want to build this bracelet now?'}
           </Text>
+          {strongWarning && (
+            <Text style={s.modalWarningStrong}>
+              Heads up: this pattern has a knotting conflict - we couldn't find a physically
+              consistent way to tie it. It's saved, but Build Center won't let you open it until
+              this is fixed here in Design Center.
+            </Text>
+          )}
+          {softWarning && (
+            <Text style={s.modalWarningSoft}>
+              Heads up: this pattern is complex enough that we couldn't fully check it - it might
+              still be buildable, we just can't confirm it yet. It's saved either way, and Build
+              Center will let you practice tracing it by hand in the meantime.
+            </Text>
+          )}
           <View style={s.modalButtonsRow}>
             <TouchableOpacity style={s.modalCancelBtn} onPress={onNotNow}>
               <Text style={s.modalCancelTxt}>Not Now</Text>
@@ -274,5 +304,7 @@ function makeStyles(theme: Theme) {
     modalConfirmTxt: { fontSize: 13, fontWeight: '700', color: theme.textOnPurple },
     nameCheckingTxt: { fontSize: 11, color: theme.textFaint, marginTop: -2 },
     nameTakenTxt:    { fontSize: 11, fontWeight: '600', color: theme.danger, marginTop: -2 },
+    modalWarningStrong: { fontSize: 12, fontWeight: '600', color: theme.danger, lineHeight: 18, marginTop: -4, marginBottom: 4 },
+    modalWarningSoft:   { fontSize: 12, color: theme.textSubtle, lineHeight: 18, marginTop: -4, marginBottom: 4, fontStyle: 'italic' },
   });
 }

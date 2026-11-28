@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Theme } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
@@ -27,6 +27,15 @@ import { edgeKey } from '../utils/patternValidity';
 // build-progress, no validity/highlighting, since showing the computed
 // answer here would defeat the entire point of a manual puzzle).
 //
+// Row-number margin: mirrors BuildInstructionView's left-hand margin
+// column (same MARGIN_WIDTH, same "Row N" label style) so the two panels
+// in the Practice Tracing split view line up and read the same way - but
+// with no done-toggle, since "done" isn't a concept guesses have. The
+// margin lives inside the same scale-transformed box as the diagram itself
+// (rather than as a separate sibling with its own transform), so row
+// labels stay pixel-aligned with their knot rows even when fitWidth scales
+// everything down for a narrow screen.
+//
 // Tapping is done via a small TouchableOpacity marker rather than a press
 // handler on the curve itself - PatternGridView.tsx already establishes
 // that direct touch handling on a raw SVG shape isn't the reliable
@@ -41,6 +50,7 @@ const TOP_PAD = 24;
 const SIDE_PAD = 30;
 const UNGUESSED_COLOR = '#8a8a94';
 const MARKER_SIZE = 26;
+const MARGIN_WIDTH = 84;
 
 function knotX(pass: 'main' | 'gap', displayPos: number): number {
   return SIDE_PAD + (pass === 'gap' ? displayPos * KNOT_SPACING : displayPos * KNOT_SPACING + KNOT_SPACING / 2);
@@ -63,11 +73,11 @@ export default function TraceableInstructionView({
   guesses: Record<string, string>;
   onSetGuess: (key: string, color: string | null) => void;
   palette: string[];
-  // When set, the whole diagram is scaled DOWN (never up) to fit exactly
-  // within this width, with no horizontal scrolling needed - used on
-  // narrow/mobile screens where scrolling a wide diagram sideways proved
-  // hard to use. Omit this prop to get the normal full-size, scrollable
-  // rendering (desktop side-by-side view).
+  // When set, the whole diagram (row-number margin included) is scaled
+  // DOWN (never up) to fit exactly within this width, with no horizontal
+  // scrolling needed - used on narrow/mobile screens where scrolling a
+  // wide diagram sideways proved hard to use. Omit this prop to get the
+  // normal full-size, scrollable rendering (desktop side-by-side view).
   fitWidth?: number;
 }) {
   const { theme } = useTheme();
@@ -77,6 +87,7 @@ export default function TraceableInstructionView({
 
   const maxKnotCount = rows.reduce((m, r) => Math.max(m, r.knots.length), 0);
   const diagramWidth = SIDE_PAD * 2 + Math.max(0, maxKnotCount - 1) * KNOT_SPACING + KNOT_SPACING;
+  const totalWidth = MARGIN_WIDTH + diagramWidth;
   const totalHeight = TOP_PAD * 2 + rows.length * ROW_HEIGHT;
 
   function cycle(current: string | undefined): string | null {
@@ -156,73 +167,86 @@ export default function TraceableInstructionView({
     return out.filter(m => (seen.has(m.key) ? false : (seen.add(m.key), true)));
   }, [rows]);
 
-  const scale = fitWidth ? Math.min(1, fitWidth / diagramWidth) : 1;
+  const scale = fitWidth ? Math.min(1, fitWidth / totalWidth) : 1;
 
   return (
     <View style={s.outer}>
       <View
         style={{
-          width: diagramWidth * scale,
+          width: totalWidth * scale,
           height: totalHeight * scale,
           alignItems: 'center',
           justifyContent: 'center',
           overflow: 'hidden',
         }}
       >
-        <View style={{ width: diagramWidth, height: totalHeight, transform: [{ scale }] }}>
-          <Svg width={diagramWidth} height={totalHeight} style={StyleSheet.absoluteFill}>
-            {curves.map(line => {
-              const color = guesses[line.guessKey];
+        <View style={{ width: totalWidth, height: totalHeight, flexDirection: 'row', transform: [{ scale }] }}>
+          <View style={[s.marginCol, { height: totalHeight }]}>
+            {rows.map((row, i) => {
+              const y = TOP_PAD + i * ROW_HEIGHT;
               return (
-                <Path
-                  key={line.key}
-                  d={line.d}
-                  stroke={color ?? UNGUESSED_COLOR}
-                  strokeWidth={color ? 5 : 3}
-                  strokeDasharray={color ? undefined : '7,6'}
-                  fill="none"
-                  strokeLinecap="round"
-                />
+                <View key={row.index} style={[s.marginRow, { top: y, height: ROW_HEIGHT }]}>
+                  <Text style={s.marginRowTxt}>Row {row.displayNumber}</Text>
+                </View>
               );
             })}
-          </Svg>
+          </View>
 
-          {markers.map(marker => {
-            const color = guesses[marker.guessKey];
-            return (
-              <TouchableOpacity
-                key={marker.key}
-                onPress={() => onSetGuess(marker.guessKey, cycle(color))}
-                style={[
-                  s.marker,
-                  {
-                    left: marker.x - MARKER_SIZE / 2,
-                    top: marker.y - MARKER_SIZE / 2,
-                    backgroundColor: color ?? theme.surfaceMuted,
-                    borderColor: color ? '#ffffff' : theme.border,
-                  },
-                ]}
-              />
-            );
-          })}
+          <View style={{ width: diagramWidth, height: totalHeight }}>
+            <Svg width={diagramWidth} height={totalHeight} style={StyleSheet.absoluteFill}>
+              {curves.map(line => {
+                const color = guesses[line.guessKey];
+                return (
+                  <Path
+                    key={line.key}
+                    d={line.d}
+                    stroke={color ?? UNGUESSED_COLOR}
+                    strokeWidth={color ? 5 : 3}
+                    strokeDasharray={color ? undefined : '7,6'}
+                    fill="none"
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+            </Svg>
 
-          {rows.map((row, i) => {
-            const y = TOP_PAD + i * ROW_HEIGHT + ROW_HEIGHT / 2;
-            return row.knots.map(knot => {
-              if (!knot.isKnot) return null; // idle positions are represented by their marker above, not a separate dot
-              const x = knotX(row.pass, knot.displayPos);
+            {markers.map(marker => {
+              const color = guesses[marker.guessKey];
               return (
-                <View
-                  key={knot.key}
-                  pointerEvents="none"
+                <TouchableOpacity
+                  key={marker.key}
+                  onPress={() => onSetGuess(marker.guessKey, cycle(color))}
                   style={[
-                    s.knot,
-                    { left: x - KNOT_SIZE / 2, top: y - KNOT_SIZE / 2, backgroundColor: knot.color ?? theme.border },
+                    s.marker,
+                    {
+                      left: marker.x - MARKER_SIZE / 2,
+                      top: marker.y - MARKER_SIZE / 2,
+                      backgroundColor: color ?? theme.surfaceMuted,
+                      borderColor: color ? '#ffffff' : theme.border,
+                    },
                   ]}
                 />
               );
-            });
-          })}
+            })}
+
+            {rows.map((row, i) => {
+              const y = TOP_PAD + i * ROW_HEIGHT + ROW_HEIGHT / 2;
+              return row.knots.map(knot => {
+                if (!knot.isKnot) return null; // idle positions are represented by their marker above, not a separate dot
+                const x = knotX(row.pass, knot.displayPos);
+                return (
+                  <View
+                    key={knot.key}
+                    pointerEvents="none"
+                    style={[
+                      s.knot,
+                      { left: x - KNOT_SIZE / 2, top: y - KNOT_SIZE / 2, backgroundColor: knot.color ?? theme.border },
+                    ]}
+                  />
+                );
+              });
+            })}
+          </View>
         </View>
       </View>
     </View>
@@ -232,6 +256,9 @@ export default function TraceableInstructionView({
 function makeStyles(theme: Theme) {
   return StyleSheet.create({
     outer: { alignItems: 'flex-start' },
+    marginCol: { width: MARGIN_WIDTH, position: 'relative' },
+    marginRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center' },
+    marginRowTxt: { fontSize: 13, fontWeight: '700', color: theme.textMuted },
     marker: {
       position: 'absolute',
       width: MARKER_SIZE,
