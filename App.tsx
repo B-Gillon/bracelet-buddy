@@ -10,7 +10,7 @@ import DesignCenterScreen from './screens/DesignCenterScreen';
 import NewPatternScreen from './screens/NewPatternScreen';
 import ColorPickerScreen from './screens/ColorPickerScreen';
 import BuildScreen from './screens/BuildScreen';
-import BuildCenterScreen, { BuildTarget } from './screens/BuildCenterScreen';
+import BuildCenterScreen, { BuildTarget, ConflictHighlight } from './screens/BuildCenterScreen';
 import TechniqueLabScreen from './screens/TechniqueLabScreen';
 import { PatternConfig, DualGrid } from './types/pattern';
 import { storageGet, storageSet, storageRemove, STORAGE_KEYS } from './utils/storage';
@@ -114,6 +114,10 @@ function AppInner() {
   // rest) or "Yes, Build It!" hands over a pattern it already has fully
   // loaded (config + dualGrid, no fetch needed).
   const [buildTarget, setBuildTarget] = useState<BuildTarget | null>(null);
+  // Cells Build Center asked the editor to highlight, until the first paint
+  // change. Not persisted: a refresh drops it.
+  const [conflictHighlight, setConflictHighlight] =
+    useState<(ConflictHighlight & { clientId: string }) | null>(null);
   const { user } = useAuth();
   const { theme } = useTheme();
   const s = useMemo(() => makeStyles(theme), [theme]);
@@ -247,7 +251,7 @@ function AppInner() {
   // to be seeded into that same cache *before* switching to the Build
   // screen - otherwise BuildScreen would find nothing cached and show a
   // blank grid instead of what was actually saved.
-  async function handleOpenPattern(clientId: string) {
+  async function handleOpenPattern(clientId: string, highlight?: ConflictHighlight) {
     if (!user) return;
     const { config: loadedConfig, dualGrid: loadedGrid, error } = await loadPattern(user.id, clientId);
     if (error || !loadedConfig || !loadedGrid) {
@@ -258,6 +262,7 @@ function AppInner() {
       dualGrid: loadedGrid,
       palette: loadedConfig.palette,
     });
+    setConflictHighlight(highlight ? { ...highlight, clientId } : null);
     setConfig(loadedConfig);
     setScreen('build');
   }
@@ -288,6 +293,8 @@ function AppInner() {
           onExit={handleExit}
           onRequireAccount={() => setScreen('home')}
           onBuildPattern={handleBuildPattern}
+          conflictHighlight={conflictHighlight?.clientId === config.id ? conflictHighlight : null}
+          onClearHighlight={() => setConflictHighlight(null)}
         />
       </View>
     );

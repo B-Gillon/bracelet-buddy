@@ -29,7 +29,8 @@ import {
   SavedModal,
   CheckPatternModal,
 } from '../components/BuildScreenModals';
-import { computePatternValidity, PatternValidityResult } from '../utils/patternValidity';
+import { computePatternValidity, computeContrastBorderColor, PatternValidityResult } from '../utils/patternValidity';
+import { ConflictHighlight, highlightGridKey } from './BuildCenterScreen';
 import { buildInstructionRows } from '../utils/knotInstructions';
 import { checkPatternFeasibility, FeasibilityResult } from '../utils/patternFeasibility';
 import ColorsCard from '../components/build-cards/ColorsCard';
@@ -53,6 +54,8 @@ export default function BuildScreen({
   onExit,
   onRequireAccount,
   onBuildPattern,
+  conflictHighlight,
+  onClearHighlight,
 }: {
   config:           PatternConfig;
   onConfigChange:   (config: PatternConfig) => void;
@@ -62,6 +65,10 @@ export default function BuildScreen({
   // config/dualGrid up to App.tsx so Build Center can show them directly,
   // without a network round-trip.
   onBuildPattern:   (config: PatternConfig, dualGrid: DualGrid) => void;
+  // Cells Build Center found it cannot all match, shown until the first paint
+  // change. Optional: only set after "Show Me in Design Center".
+  conflictHighlight?: ConflictHighlight | null;
+  onClearHighlight?: () => void;
 }) {
   const { user } = useAuth();
   const { theme } = useTheme();
@@ -93,6 +100,42 @@ export default function BuildScreen({
     }, 500);
     return () => clearTimeout(timer);
   }, [dualGrid]);
+
+  // Build Center's conflict cells take the place of the live highlighting (same
+  // static ring plus flash) while the grid is still the one they were found in.
+  // The grid loads from storage after mount, so nothing is cleared until it has
+  // matched once, or holds paint that is not that grid.
+  const highlightMatched = useRef(false);
+  const highlightCurrent = useMemo(
+    () => !!conflictHighlight && highlightGridKey(dualGrid) === conflictHighlight.gridKey,
+    [dualGrid, conflictHighlight]
+  );
+  useEffect(() => {
+    if (!conflictHighlight) {
+      highlightMatched.current = false;
+      return;
+    }
+    if (highlightCurrent) {
+      highlightMatched.current = true;
+      return;
+    }
+    const painted = [...dualGrid.main, ...dualGrid.gap].some(row => row.some(c => c != null));
+    if (highlightMatched.current || painted) onClearHighlight?.();
+  }, [dualGrid, conflictHighlight, highlightCurrent, onClearHighlight]);
+  const conflictCells = useMemo(
+    () => (conflictHighlight && highlightCurrent
+      ? new Set(conflictHighlight.cells.map(c => `${c.grid}:${c.row}:${c.col}`))
+      : null),
+    [conflictHighlight, highlightCurrent]
+  );
+  const conflictBorderColor = useMemo(
+    () => (conflictCells
+      ? computeContrastBorderColor(
+          Array.from(new Set([...dualGrid.main, ...dualGrid.gap].flat().filter((c): c is string => c != null)))
+        )
+      : null),
+    [conflictCells, dualGrid]
+  );
 
   // Read-only "run through it like Build Center" preview - same diagram
   // component Build Center itself uses, fed the CURRENT, possibly-unsaved
@@ -1001,8 +1044,8 @@ export default function BuildScreen({
                       floatingCells={floatingCellsForGrid}
                       boxSelectEnabled={toolMode === 'select' && !floatingOp}
                       onBoxSelect={handleBoxSelect}
-                      invalidCells={liveValidity?.invalidCells}
-                      invalidBorderColor={liveValidity?.invalidBorderColor}
+                      invalidCells={conflictCells ?? liveValidity?.invalidCells}
+                      invalidBorderColor={conflictBorderColor ?? liveValidity?.invalidBorderColor}
                     />
                   </ScrollView>
                 </View>
