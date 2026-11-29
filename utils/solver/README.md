@@ -1,0 +1,61 @@
+# Pattern solver (Build Center only)
+
+Decides whether a fully painted pattern can be tied, and picks one build.
+Rules: none/none boundary, painted palette, the solver chooses the start strings.
+Hidden string colors and edge colors are one SAT problem (CaDiCaL in
+WebAssembly), solved in a web worker.
+
+## Use
+
+`checkBuildability(dualGrid, palette)` in `checkBuildability.ts` is the only
+entry point. It never rejects.
+
+- `verdict`: `valid`, `invalid` or `unresolved`. A time limit (20 s to solve,
+  15 s to load) or any failure is `unresolved`, never `invalid`.
+- `conflictCells`: for `invalid`, painted cells that cannot all be matched.
+- `notice`: for `valid`, set when no build matches every painted end half-diamond.
+- `build`: for `valid`, the start strings and every edge color of one build. The
+  same pattern gives the same build.
+
+Unpainted cells (any empty cell in either grid) are refused before solving.
+Web only: where there are no web workers the answer is `unresolved`.
+
+## Build
+
+The app loads the prebuilt files in `public/solver/`. They are committed, and
+Vercel ships them as they are (its build runs only `expo export`).
+
+    npm run build:solver              rebuild after changing utils/solver/
+    npm run build:solver -- --check   fail if the committed files are stale
+
+## Test
+
+    cd prototypes/ortools && python golden.py   # optional, needs the export file
+    npm run test:solver
+
+The golden comparison is skipped without the golden file. Pattern data stays in
+`prototypes/ortools/data/`, which git ignores.
+
+## Fallback: logic-solver
+
+If `cadical-wasm` has to be dropped, `backends/minisat.ts` runs the same model on
+`logic-solver` (MiniSat in plain JavaScript, no `.wasm`):
+
+    npm run build:solver -- --backend=logic-solver
+
+Commit the new `public/solver/solver-worker.js` and delete `cadical.wasm`. It is
+slower, larger, and cannot be interrupted (the time limit ends the worker). It
+was measured in the spike but is not shipped or tested in the app. Run the tests
+and check large patterns before relying on it.
+
+## Cleanup, after Brandon approves the testing
+
+- Remove the `?solver=old` switch: `utils/oldSolverSwitch.TEMPORARY.ts` and every
+  use of it in `screens/BuildCenterScreen.tsx`.
+- Delete the old validity files: `utils/patternValidityV2.ts`,
+  `utils/familyAwareValidity.ts`, `utils/patternFamilyDetection.ts` and their
+  `.test.manual.ts` files. `utils/patternValidity.ts` (V1) stays: live
+  highlighting uses it.
+- Remove the unused validity warnings from `SavedModal`
+  (`components/BuildScreenModals.tsx`).
+- Replace the temporary notice placeholder in Build Center with final wording.

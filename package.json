@@ -25,7 +25,9 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "build:solver": "node scripts/build-solver.mjs",
+    "test:solver": "node scripts/test-solver.mjs"
   },
   "private": true
 }

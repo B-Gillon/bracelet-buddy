@@ -1,0 +1,169 @@
+// Tests for utils/solver. Run with:  npm run test:solver
+// The golden comparison uses real saved patterns, which are never committed; it
+// is skipped when prototypes/ortools/data/ has no golden file (the runner reads
+// it, see scripts/test-solver.mjs).
+import { candidatePositions, buildInstructionRows, buildRawRows } from '../knotInstructions';
+import { edgeKey } from '../patternValidity';
+import { cadicalBackend } from './backends/cadical';
+import { checkBuildability, type WorkerLike } from './checkBuildability';
+import { toDiagramData } from './diagram';
+import { analyze } from './engine';
+import { rawRows, unpaintedCells } from './lattice';
+import type { Grids, PatternInput, SolveResult } from './types';
+
+const backend = cadicalBackend();
+const run = (pattern: PatternInput, ms = 20_000) => analyze(pattern, backend, Date.now() + ms);
+
+let passed = 0;
+let failed = 0;
+function check(name: string, ok: boolean, detail = '') {
+  if (ok) passed++;
+  else {
+    failed++;
+    console.log(`FAIL ${name} ${detail}`);
+  }
+}
+
+// Made-up patterns only. N = knots per full row, L = full rows.
+const grids = (main: string[][], gap: string[][]): PatternInput => ({ main, gap, palette: ['R', 'B', 'G'] });
+const solid = (N: number, L: number, color: string) =>
+  grids(
+    Array.from({ length: N }, () => Array(L).fill(color)),
+    Array.from({ length: N + 1 }, () => Array(L + 1).fill(color)),
+  );
+
+// What the diagram will draw must agree with the painted grid.
+function checkDiagram(name: string, pattern: PatternInput, result: SolveResult) {
+  const data = toDiagramData(pattern, result);
+  const rows = buildInstructionRows(pattern as Grids, []);
+  const raw = buildRawRows(pattern as Grids);
+  check(`${name}: raw rows agree`, JSON.stringify(raw.map((r) => r.colors)) === JSON.stringify(rawRows(pattern)));
+  let wrong = 0;
+  rows.forEach((row, i) => {
+    const next = rows[i + 1];
+    if (!next) return;
+    for (const knot of row.knots) {
+      for (const q of candidatePositions(knot.displayPos, row.knots.length, next.knots.length)) {
+        if (!data.edges[edgeKey(i, knot.displayPos, q)]) wrong++;
+      }
+    }
+  });
+  check(`${name}: every drawn line has a color`, wrong === 0, `${wrong} missing`);
+  const start = data.start;
+  if (!start || start === 'painted') return check(`${name}: has start strings`, false);
+  check(`${name}: start string count`, start.colors.length === 2 * pattern.main.length);
+  check(`${name}: strip line count`, Object.keys(start.edges).length === 2 * pattern.main.length);
+  // each Row 1 knot has its painted color on one of its two incoming strip lines
+  const unmatched = rows[0].knots.filter(
+    (k) => !Object.entries(start.edges).some(([key, c]) => key.endsWith(`->${k.displayPos}`) && c === k.color),
+  );
+  check(`${name}: strip matches Row 1`, unmatched.length === 0);
+}
+
+async function main() {
+  // valid
+  const plain = solid(3, 4, 'R');
+  const a = await run(plain);
+  check('solid is valid', a.verdict === 'valid' && !a.notice.applies && !!a.build);
+  checkDiagram('solid', plain, a);
+
+  // invalid: one knot in a color nothing else has, on every row
+  const bad = solid(2, 3, 'R');
+  bad.main[0][1] = 'B';
+  bad.main[1][1] = 'G';
+  bad.gap[1][0] = 'R';
+  bad.main[0][0] = 'B';
+  bad.main[1][0] = 'B';
+  bad.main[0][2] = 'G';
+  bad.main[1][2] = 'G';
+  const b = await run(bad);
+  check('crowded colors are invalid', b.verdict === 'invalid', b.verdict);
+  check('invalid names its cells', b.conflictCells.length > 0 && b.build === null);
+  check('invalid flags knots', toDiagramData(bad, b).invalidKnotKeys.size > 0);
+  check('invalid claims no strings', toDiagramData(bad, b).start === null);
+
+  // valid with a notice: only an end middle half-diamond cannot match
+  const small = (main: string[], gap: string[]) =>
+    grids(main.map((row) => [...row]), gap.map((row) => [...row]));
+  const odd = small(['RR', 'BR'], ['BBR', 'RRR', 'RRR']);
+  const c = await run(odd);
+  check('end half-diamond gives a notice', c.verdict === 'valid' && c.notice.applies, c.verdict);
+  check('notice names the cell', JSON.stringify(c.notice.cells) === JSON.stringify([{ grid: 'gap', row: 1, col: 2 }]));
+  checkDiagram('notice pattern', odd, c);
+
+  // end middle half-diamonds never change the verdict
+  const middle = JSON.parse(JSON.stringify(bad)) as PatternInput;
+  middle.gap[1][0] = 'G';
+  check('end middle cell leaves verdict alone', (await run(middle)).verdict === 'invalid');
+  // an edge half-diamond between the ends does
+  check('edge half-diamond: invalid with R', (await run(small(['BR', 'BR'], ['RRR', 'RRR', 'RRR']))).verdict === 'invalid');
+  check('edge half-diamond: valid with B', (await run(small(['BR', 'BR'], ['RBR', 'RRR', 'RRR']))).verdict === 'valid');
+
+  // deterministic
+  const d1 = await run(odd);
+  const d2 = await cadicalBackendRun(odd);
+  check('same pattern, same build', JSON.stringify(d1.build) === JSON.stringify(c.build));
+  check('same build from a freshly loaded solver', JSON.stringify(d2.build) === JSON.stringify(c.build));
+
+  // time limit: unresolved, never invalid
+  const late = await analyze(bad, backend, Date.now() - 1);
+  check('expired limit is unresolved', late.verdict === 'unresolved' && late.build === null);
+
+  // unpainted
+  const holes = solid(3, 4, 'R') as { main: (string | null)[][]; gap: (string | null)[][]; palette: string[] };
+  holes.main[0][0] = null;
+  holes.gap[2][0] = null; // an end middle half-diamond counts too
+  check('unpainted cells counted', unpaintedCells(holes).length === 2);
+  check('unpainted never solved', (await checkBuildability(holes, holes.palette)).verdict === 'unresolved');
+
+  // the entry point: failures and timeouts are 'unresolved'
+  const none = await checkBuildability(plain, plain.palette); // no Worker in node
+  check('no worker support is unresolved', none.verdict === 'unresolved');
+  const fake = (reply?: (w: WorkerLike) => void) => () => {
+    const w: WorkerLike = { postMessage() {}, terminate() {}, onmessage: null, onerror: null };
+    if (reply) setTimeout(() => reply(w), 1);
+    return w;
+  };
+  const silent = await checkBuildability(plain, plain.palette, { createWorker: fake(), loadLimitMs: 30 });
+  check('load limit is unresolved', silent.verdict === 'unresolved');
+  const stuck = await checkBuildability(plain, plain.palette, {
+    createWorker: fake((w) => w.onmessage?.({ data: { type: 'ready' } })),
+    timeLimitMs: 30,
+  });
+  check('solve limit is unresolved', stuck.verdict === 'unresolved');
+  const broken = await checkBuildability(plain, plain.palette, {
+    createWorker: fake((w) => w.onerror?.({ message: 'expected by the test' })),
+  });
+  check('worker error is unresolved', broken.verdict === 'unresolved');
+
+  await golden();
+  console.log(`${passed} passed, ${failed} failed`);
+  if (failed) (globalThis as any).process.exitCode = 1;
+}
+
+// a second solver module, loaded separately from the first
+const cadicalBackendRun = (pattern: PatternInput) => analyze(pattern, cadicalBackend(), Date.now() + 20_000);
+
+async function golden() {
+  const data = (globalThis as any).SOLVER_GOLDEN;
+  if (!data) return console.log('SKIP golden comparison: no golden file');
+  const { expected, patterns } = data;
+  let slowest = 0;
+  for (const p of patterns) {
+    const id = `#${p.display_number}`;
+    const result = await run(p);
+    slowest = Math.max(slowest, result.seconds);
+    check(`golden ${id} verdict`, result.verdict === expected.verdicts[p.display_number], result.verdict);
+    if (result.verdict === 'valid') {
+      check(`golden ${id} notice`, result.notice.applies === expected.notices[p.display_number]);
+      checkDiagram(`golden ${id}`, p, result);
+      const again = await run(p);
+      check(`golden ${id} same build twice`, JSON.stringify(again.build) === JSON.stringify(result.build));
+    } else {
+      check(`golden ${id} conflict cells`, result.conflictCells.length > 0);
+    }
+  }
+  console.log(`golden: compared ${patterns.length} patterns, slowest ${slowest}s`);
+}
+
+main();

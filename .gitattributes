@@ -1,0 +1,3 @@
+# Built solver files (scripts/build-solver.mjs): keep exactly as built
+public/solver/solver-worker.js text eol=lf
+public/solver/cadical.wasm binary
