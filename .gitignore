@@ -44,3 +44,6 @@ yarn-error.*
 /android
 
 .env
+
+# OR-Tools prototype: exported pattern data, never commit
+prototypes/ortools/data/
