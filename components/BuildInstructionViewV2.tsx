@@ -1,12 +1,13 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions } from 'react-native';
 import Svg, { Path, Polygon } from 'react-native-svg';
 import { Theme } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import { DualGrid, RowTechnique, RowTechniques, BuildProgress } from '../types/pattern';
 import { buildInstructionRows, buildRawRows, candidatePositions, InstructionKnot } from '../utils/knotInstructions';
 import { edgeKey, computeContrastBorderColor } from '../utils/patternValidity';
-import { computePatternValidityV2 } from '../utils/patternValidityV2';
+import { DiagramData, NO_BUILD } from '../utils/solver/diagram';
+import { rawRows } from '../utils/solver/lattice';
 
 // The Build Center detail page's main instructional view - ONE continuous
 // diagram for the whole pattern, matching how a real reference pattern
@@ -20,23 +21,22 @@ import { computePatternValidityV2 } from '../utils/patternValidityV2';
 // scrolls vertically as part of the page like any other tall content, and
 // is centered as a unit within its container.
 //
-// BOUNDARY STRIP: a thin strip above Row 1 explicitly draws the pattern's
-// true starting layout (the one-time L=0 boundary column - see
-// patternValidityV2.ts's file header, point 1) as small dots with lines
-// flowing down into Row 1's knots, instead of only ever implying it from
-// Row 1's own outbound lines. This is always 100% known ground truth - its
-// color comes straight from the painted grid via buildRawRows, never from
-// the solver's `edges` map (patternValidityV2.ts's public output can't
-// represent an edge touching either boundary column at all - see that
-// file's own PatternValidityResultV2.edges comment - so this is the one
-// place in this diagram that reads raw grid data directly instead of going
-// through validity.edges).
+// BOUNDARY STRIP: a thin strip above Row 1 draws the pattern's starting layout
+// (the L=0 boundary column) as small dots with lines flowing down into Row 1's
+// knots. The dots keep the painted colors. The lines and the "strings to
+// start" tally use the start strings of the solver's chosen build (see
+// utils/solver/diagram.ts), which may differ from the paint at the ends.
+//
+// This component draws what it is given in `diagram`; it runs no checker.
+//
+// PHONES: below PHONE_WIDTH the whole diagram is narrowed to fit the screen
+// instead of scrolling sideways. Wider screens are drawn as before.
 //
 // A gap row's own recurring edge positions (NOT the boundary) are a
 // different thing entirely - a derived pass-through, not a certainty (see
 // patternValidityV2.ts). Their painted color isn't reliable, so they no
 // longer get their own dot at all - the connecting line through that point
-// (colored from validity.edges, the solver's actual derived answer) is the
+// (colored from diagram.edges) is the
 // only thing drawn there now.
 
 const ROW_HEIGHT = 100;
@@ -47,6 +47,9 @@ const BOUNDARY_STRIP_HEIGHT = 56;
 const MARGIN_WIDTH = 84;
 const TOP_PAD = 24;
 const SIDE_PAD = 30;
+const PHONE_WIDTH = 600;
+const PHONE_MARGIN_WIDTH = 80;
+const PHONE_MIN_ROW_HEIGHT = 34; // keeps the row label and done toggle apart
 const ARROW_LEN = 30;
 const ARROW_HEAD_LEN = 13;
 const ARROW_SHAFT_HALF_WIDTH = 5.5;
@@ -58,19 +61,37 @@ const ARROW_HEAD_HALF_WIDTH = 11;
 // version of some actual strand color.
 const UNCONFIRMED_COLOR = '#8a8a94';
 
-// Gap rows place knot p at p*SPACING; main rows sit inset by half a step
-// (nested between two gap neighbors), matching the same diamond-lattice
-// offset the pattern grid itself already uses.
-function knotX(pass: 'main' | 'gap', displayPos: number): number {
-  return SIDE_PAD + (pass === 'gap' ? displayPos * KNOT_SPACING : displayPos * KNOT_SPACING + KNOT_SPACING / 2);
-}
-
-// Top edge of row i's ROW_HEIGHT-tall band, reserving BOUNDARY_STRIP_HEIGHT
-// above Row 1 for the boundary strip - every Y position in this component
-// goes through this one function so the offset can't drift out of sync
-// between the margin column, the lines, the knots, and the arrows.
-function rowTopY(i: number): number {
-  return TOP_PAD + BOUNDARY_STRIP_HEIGHT + i * ROW_HEIGHT;
+// All sizes that depend on how much room there is. `scale` is 1 except on a
+// phone-width screen with a pattern too wide to fit at full size.
+function geometry(available: number | null, knotCount: number) {
+  let spacing = KNOT_SPACING;
+  if (available != null && knotCount > 0) {
+    const room = available - PHONE_MARGIN_WIDTH;
+    spacing = Math.min(KNOT_SPACING, room / (knotCount + 1));
+    if (spacing < 16) spacing = (room - 16) / knotCount;
+    spacing = Math.max(1, spacing);
+  }
+  const scale = spacing / KNOT_SPACING;
+  const sidePad = available == null ? SIDE_PAD : Math.max(8, spacing / 2);
+  const rowHeight = available == null ? ROW_HEIGHT : Math.max(PHONE_MIN_ROW_HEIGHT, ROW_HEIGHT * scale);
+  const stripHeight = Math.max(24, BOUNDARY_STRIP_HEIGHT * scale);
+  return {
+    scale,
+    spacing,
+    sidePad,
+    rowHeight,
+    stripHeight,
+    marginWidth: available == null ? MARGIN_WIDTH : PHONE_MARGIN_WIDTH,
+    knotSize: KNOT_SIZE * scale,
+    dotSize: Math.max(5, BOUNDARY_DOT_SIZE * scale),
+    // Gap rows place knot p at p*spacing; main rows sit inset by half a step
+    // (nested between two gap neighbors), matching the diamond lattice.
+    knotX: (pass: 'main' | 'gap', displayPos: number) =>
+      sidePad + (pass === 'gap' ? displayPos * spacing : displayPos * spacing + spacing / 2),
+    // Top edge of row i's band, below the boundary strip - every Y position
+    // goes through this so margin, lines, knots and arrows cannot drift apart.
+    rowTopY: (i: number) => TOP_PAD + stripHeight + i * rowHeight,
+  };
 }
 
 // A right-pointing block arrow (rectangular shaft + flared triangular
@@ -95,17 +116,14 @@ const ARROW_POINTS = [
 
 export default function BuildInstructionView({
   dualGrid,
-  palette,
   rowTechniques,
   buildProgress,
   onMarkRowDone,
   onUndoRowDone,
   hideHeader,
+  diagram = NO_BUILD,
 }: {
   dualGrid: DualGrid;
-  // Authored palette order (PatternConfig.palette) - required by
-  // utils/patternValidityV2.ts's canonical, deterministic solving. See the
-  // V2 migration note for why this can't be derived locally instead.
   palette: (string | null)[];
   rowTechniques: RowTechniques;
   buildProgress: BuildProgress;
@@ -122,6 +140,9 @@ export default function BuildInstructionView({
   // Row 1 lines up at the same vertical position instead of one being
   // pushed down by header text the other doesn't have.
   hideHeader?: boolean;
+  // Line colors, start strings and knots to flash. Without it every line is
+  // drawn dashed (no build known).
+  diagram?: DiagramData;
 }) {
   const { theme } = useTheme();
   const s = useMemo(() => makeStyles(theme), [theme]);
@@ -137,13 +158,6 @@ export default function BuildInstructionView({
   // exactly like any other gap-to-main transition in the diagram.
   const boundaryRow = useMemo(() => buildRawRows(dualGrid)[0] ?? null, [dualGrid]);
 
-  // Real, provable hidden colors (utils/patternValidityV2.ts - see
-  // PATTERN-VALIDITY-PLAN.md and that file's own header for the algorithm).
-  // Used below to upgrade a line from the dashed "unconfirmed" fallback to
-  // its actual solid color wherever that's now provable, without ever
-  // asserting a color that isn't backed by a hard fact.
-  const validity = useMemo(() => computePatternValidityV2(dualGrid, palette), [dualGrid, palette]);
-
   const doneSet = useMemo(() => new Set(buildProgress), [buildProgress]);
 
   // A row can only be un-marked if it's the LATEST done row - otherwise
@@ -156,52 +170,42 @@ export default function BuildInstructionView({
   }, [rows, doneSet]);
 
   const maxKnotCount = rows.reduce((m, r) => Math.max(m, r.knots.length), 0);
-  const diagramWidth = SIDE_PAD * 2 + Math.max(0, maxKnotCount - 1) * KNOT_SPACING + KNOT_SPACING;
-  const totalHeight = TOP_PAD * 2 + BOUNDARY_STRIP_HEIGHT + rows.length * ROW_HEIGHT;
 
-  // How many strings to start with, and how many of each color - the
-  // "go cut these" shopping list. This is the one piece of the starting
-  // layout that's reliably knowable without solving a full per-knot
-  // conservation problem (see the WHY THERE'S NO "SECOND STRING PER KNOT"
-  // note in knotInstructions.ts): row 1 is always a full/main row, so
-  // every one of its knots ties exactly 2 strings - the total is just
-  // that row's own displayed colors, each counted twice. This does NOT
-  // claim those 2 strings are both that exact color (they often aren't -
-  // a knot can tie one string of its own color and one of a different
-  // color) - it's an aggregate estimate for a shopping list, not a
-  // per-knot diagram claim, which is exactly the distinction that matters
-  // here: a wrong-looking specific pair drawn on screen is a real bug, a
-  // rounded-up total is just a useful approximation.
+  const { width: windowWidth } = useWindowDimensions();
+  const isPhone = windowWidth < PHONE_WIDTH;
+  const [outerWidth, setOuterWidth] = useState<number | null>(null);
+  const available = isPhone ? outerWidth ?? windowWidth - 24 : null;
+  const g = useMemo(() => geometry(available, maxKnotCount), [available, maxKnotCount]);
+  const diagramWidth = g.sidePad * 2 + Math.max(0, maxKnotCount - 1) * g.spacing + g.spacing;
+  const totalHeight = TOP_PAD * 2 + g.stripHeight + rows.length * g.rowHeight;
+
+  // How many strings to start with, and how many of each color - the "go cut
+  // these" list. With a build these are its actual 2N start strings. With the
+  // old checker ('painted') it is Row 1's painted colors, each counted twice,
+  // an estimate. Without a build nothing is shown.
+  const start = diagram.start;
   const colorTally = useMemo(() => {
-    if (rows.length === 0) return [];
-    const order: string[] = [];
     const counts = new Map<string, number>();
-    for (const knot of rows[0].knots) {
-      if (knot.color == null) continue;
-      if (!counts.has(knot.color)) order.push(knot.color);
-      counts.set(knot.color, (counts.get(knot.color) ?? 0) + 2);
-    }
-    return order.map(color => ({ color, count: counts.get(color)! }));
-  }, [rows]);
-
-  // Every knot involved in a real, provable contradiction (see
-  // patternValidityV2.ts) - same "flash + non-palette border, together"
-  // rule used on the paint canvas (PATTERN-VALIDITY-PLAN.md section 4),
-  // just adapted to this diagram's knot circles instead of diamonds.
-  const invalidKnotKeys = useMemo(() => {
-    const keys = new Set<string>();
-    for (const c of validity.contradictions) {
-      keys.add(`${c.row}:${c.position}`);
-      if (c.neighborRow != null && c.neighborPosition != null) {
-        keys.add(`${c.neighborRow}:${c.neighborPosition}`);
+    if (start === 'painted') {
+      for (const knot of rows[0]?.knots ?? []) {
+        if (knot.color != null) counts.set(knot.color, (counts.get(knot.color) ?? 0) + 2);
       }
+    } else if (start) {
+      for (const color of start.colors) counts.set(color, (counts.get(color) ?? 0) + 1);
     }
-    return keys;
-  }, [validity]);
+    return [...counts].map(([color, count]) => ({ color, count }));
+  }, [rows, start]);
+
+  // Knots to flash, with a static non-palette ring (see
+  // PATTERN-VALIDITY-PLAN.md section 4).
+  const invalidKnotKeys = diagram.invalidKnotKeys;
 
   const invalidBorderColor = useMemo(
-    () => computeContrastBorderColor(colorTally.map(c => c.color)),
-    [colorTally]
+    () =>
+      computeContrastBorderColor(
+        Array.from(new Set(rawRows(dualGrid).flat().filter((c): c is string => c != null)))
+      ),
+    [dualGrid]
   );
 
   // Same shared-animated-value approach as PatternGridView, so every
@@ -225,81 +229,70 @@ export default function BuildInstructionView({
     [colorTally]
   );
 
-  // Every connecting segment. A real knot always ties exactly 2 strings
-  // in and 2 out, so it always draws a line to EVERY one of its geometric
-  // candidates (see candidatePositions) - never fewer. The color for each
-  // specific line comes DIRECTLY from validity.edges (patternValidityV2.ts's
-  // authoritative per-line answer) rather than being re-derived here -
-  // re-deriving it locally used to disagree with what that file actually
-  // proved, which is exactly why lines stayed dashed even after every knot
-  // was fully resolved. A line missing from validity.edges is genuinely
-  // unresolved (shouldn't happen once the pattern is fully valid) and falls
-  // back to the honest "unconfirmed" dashed rendering.
+  // Every connecting segment. A real knot always ties exactly 2 strings in and
+  // 2 out, so it draws a line to EVERY one of its geometric candidates. Each
+  // line's color comes directly from diagram.edges; a line missing from it has
+  // no known color and is drawn dashed grey.
   const lines = useMemo(() => {
     const segs: { key: string; d: string; color: string; confirmed: boolean; done: boolean }[] = [];
     for (let i = 0; i < rows.length - 1; i++) {
       const row = rows[i];
       const nextRow = rows[i + 1];
-      const y = rowTopY(i) + ROW_HEIGHT / 2;
-      const nextY = rowTopY(i + 1) + ROW_HEIGHT / 2;
+      const y = g.rowTopY(i) + g.rowHeight / 2;
+      const nextY = g.rowTopY(i + 1) + g.rowHeight / 2;
       const midY = (y + nextY) / 2;
       for (const knot of row.knots) {
         if (knot.color == null) continue;
-        const x = knotX(row.pass, knot.displayPos);
+        const x = g.knotX(row.pass, knot.displayPos);
         const candidates = candidatePositions(knot.displayPos, row.knots.length, nextRow.knots.length);
         for (const targetPos of candidates) {
           const target = nextRow.knots[targetPos];
-          const targetX = knotX(nextRow.pass, targetPos);
-          const key = edgeKey(i, knot.displayPos, targetPos);
-          const resolvedColor = validity.edges[key];
-          const color = resolvedColor ?? UNCONFIRMED_COLOR;
-          const confirmed = resolvedColor != null;
+          const targetX = g.knotX(nextRow.pass, targetPos);
+          const resolvedColor = diagram.edges[edgeKey(i, knot.displayPos, targetPos)];
           segs.push({
             key: `${knot.key}->${target.key}`,
             // A smooth S-curve (vertical in/out, bowing between) rather
             // than a straight diagonal - the "no hard angles" strand look.
             d: `M ${x} ${y} C ${x} ${midY}, ${targetX} ${midY}, ${targetX} ${nextY}`,
-            color,
-            confirmed,
+            color: resolvedColor ?? UNCONFIRMED_COLOR,
+            confirmed: resolvedColor != null,
             done: doneSet.has(row.index) && doneSet.has(nextRow.index),
           });
         }
       }
     }
     return segs;
-  }, [rows, doneSet, validity]);
+  }, [rows, doneSet, diagram, g]);
 
-  // The boundary strip's own lines, from each starting position down into
-  // Row 1 - see the BOUNDARY STRIP note above for why these are colored
-  // straight from boundaryRow.colors instead of validity.edges: a boundary
-  // position is ground truth by definition, so every edge leaving it
-  // carries its own painted color, always, with no solving required (and
-  // patternValidityV2.ts's public `edges` map can't represent these edges
-  // at all - see that file's own comment on the field).
+  // The boundary strip's lines, from each starting position down into Row 1:
+  // the chosen build's colors, the painted color with the old checker, dashed
+  // when there is no build.
   const boundaryLines = useMemo(() => {
     if (!boundaryRow || rows.length === 0) return [];
     const row0 = rows[0];
-    const segs: { key: string; d: string; color: string }[] = [];
-    const y = TOP_PAD + BOUNDARY_STRIP_HEIGHT / 2;
-    const nextY = rowTopY(0) + ROW_HEIGHT / 2;
+    const segs: { key: string; d: string; color: string; confirmed: boolean }[] = [];
+    const y = TOP_PAD + g.stripHeight / 2;
+    const nextY = g.rowTopY(0) + g.rowHeight / 2;
     const midY = (y + nextY) / 2;
-    boundaryRow.colors.forEach((color, p) => {
-      if (color == null) return;
-      const x = knotX('gap', p);
+    boundaryRow.colors.forEach((painted, p) => {
+      if (painted == null) return;
+      const x = g.knotX('gap', p);
       const candidates = candidatePositions(p, boundaryRow.colors.length, row0.knots.length);
       for (const targetPos of candidates) {
         const target = row0.knots[targetPos];
         if (!target) continue;
-        const targetX = knotX('main', targetPos);
+        const targetX = g.knotX('main', targetPos);
+        const color = start === 'painted' ? painted : start?.edges[`${p}->${targetPos}`];
         segs.push({
           key: `boundary-${p}->${target.key}`,
           d: `M ${x} ${y} C ${x} ${midY}, ${targetX} ${midY}, ${targetX} ${nextY}`,
-          color,
+          color: color ?? UNCONFIRMED_COLOR,
+          confirmed: color != null,
         });
       }
     });
     return segs;
-  }, [boundaryRow, rows]);
+  }, [boundaryRow, rows, start, g]);
 
   // Arrow triangles for every real knot, drawn in their own SVG layer on
   // top of the knot circles - see the ARROW_POINTS comment above for why
@@ -308,18 +301,22 @@ export default function BuildInstructionView({
     const out: { key: string; x: number; y: number; deg: number; done: boolean }[] = [];
     rows.forEach((row, i) => {
       const isDone = doneSet.has(row.index);
-      const y = rowTopY(i) + ROW_HEIGHT / 2;
+      const y = g.rowTopY(i) + g.rowHeight / 2;
       for (const knot of row.knots as InstructionKnot[]) {
         if (!knot.isKnot) continue;
-        const x = knotX(row.pass, knot.displayPos);
+        const x = g.knotX(row.pass, knot.displayPos);
         out.push({ key: knot.key, x, y, deg: knot.arrow === 'right' ? 45 : 135, done: isDone });
       }
     });
     return out;
-  }, [rows, doneSet]);
+  }, [rows, doneSet, g]);
+
+  const lineWidth = Math.max(1.5, 5 * g.scale);
+  const dashedWidth = Math.max(1, 3.5 * g.scale);
+  const dashes = g.scale === 1 ? '7,6' : `${Math.max(2, 7 * g.scale)},${Math.max(2, 6 * g.scale)}`;
 
   return (
-    <View style={s.outer}>
+    <View style={s.outer} onLayout={e => setOuterWidth(e.nativeEvent.layout.width)}>
       {!hideHeader && colorTally.length > 0 && (
         <View style={s.tallyRow}>
           <Text style={s.tallyLabel}>{totalStartingStrings} strings to start:</Text>
@@ -334,18 +331,18 @@ export default function BuildInstructionView({
       {!hideHeader && (
         <View style={s.legendRow}>
           <View style={s.legendDash} />
-          <Text style={s.legendTxt}>dashed = a second string ties in here too, exact color not shown</Text>
+          <Text style={[s.legendTxt, isPhone && s.legendTxtPhone]}>dashed = a second string ties in here too, exact color not shown</Text>
         </View>
       )}
 
       <View style={s.container}>
-        <View style={[s.marginCol, { height: totalHeight }]}>
+        <View style={[s.marginCol, { height: totalHeight, width: g.marginWidth }]}>
           {rows.map((row, i) => {
             const isDone = doneSet.has(row.index);
             const canUndo = row.displayNumber === maxDoneDisplayNumber;
-            const y = rowTopY(i);
+            const y = g.rowTopY(i);
             return (
-              <View key={row.index} style={[s.marginRow, { top: y, height: ROW_HEIGHT }]}>
+              <View key={row.index} style={[s.marginRow, { top: y, height: g.rowHeight }]}>
                 <Text style={[s.marginRowTxt, isDone && s.marginRowTxtDone]}>Row {row.displayNumber}</Text>
                 <TouchableOpacity
                   style={[s.doneToggle, isDone && s.doneToggleOn, isDone && !canUndo && s.doneToggleLocked]}
@@ -369,25 +366,27 @@ export default function BuildInstructionView({
         <ScrollView horizontal showsHorizontalScrollIndicator style={s.diagramScroll}>
           <View style={{ width: diagramWidth, height: totalHeight }}>
             <Svg width={diagramWidth} height={totalHeight} style={StyleSheet.absoluteFill}>
-              {/* Boundary strip lines drawn first, always solid/full-color -
-                  ground truth, never dashed or faded. */}
+              {/* Boundary strip lines drawn first; never faded. */}
               {boundaryLines.map(line => (
-                <Path key={line.key} d={line.d} stroke={line.color} strokeWidth={5} fill="none" strokeLinecap="round" />
+                <Path
+                  key={line.key}
+                  d={line.d}
+                  stroke={line.color}
+                  strokeWidth={line.confirmed ? lineWidth : dashedWidth}
+                  strokeDasharray={line.confirmed ? undefined : dashes}
+                  fill="none"
+                  strokeLinecap="round"
+                />
               ))}
-              {/* Confirmed lines next, unconfirmed (dashed) on top - keeps
-                  the dashes visible instead of getting buried under a solid
-                  strand that happens to cross the same path. Every resolved
-                  line renders at full opacity now - patternValidityV2.ts's
-                  search finds THE answer, not merely one of several equally
-                  valid picks, so there's no "less certain than it looks"
-                  case left to fade for (only "done, so dimmed" still
-                  applies). */}
+              {/* Confirmed lines next, unconfirmed (dashed) on top so the
+                  dashes are not buried under a crossing strand. Confirmed
+                  lines are full opacity except when done. */}
               {lines.filter(l => l.confirmed).map(line => (
                 <Path
                   key={line.key}
                   d={line.d}
                   stroke={line.color}
-                  strokeWidth={5}
+                  strokeWidth={lineWidth}
                   fill="none"
                   strokeLinecap="round"
                   opacity={line.done ? 0.3 : 1}
@@ -398,8 +397,8 @@ export default function BuildInstructionView({
                   key={line.key}
                   d={line.d}
                   stroke={line.color}
-                  strokeWidth={3.5}
-                  strokeDasharray="7,6"
+                  strokeWidth={dashedWidth}
+                  strokeDasharray={dashes}
                   fill="none"
                   strokeLinecap="round"
                   opacity={line.done ? 0.25 : 0.8}
@@ -414,14 +413,15 @@ export default function BuildInstructionView({
             {boundaryRow &&
               boundaryRow.colors.map((color, p) => {
                 if (color == null) return null;
-                const x = knotX('gap', p);
-                const y = TOP_PAD + BOUNDARY_STRIP_HEIGHT / 2;
+                const x = g.knotX('gap', p);
+                const y = TOP_PAD + g.stripHeight / 2;
                 return (
                   <View
                     key={`boundary-dot-${p}`}
                     style={[
                       s.boundaryDot,
-                      { left: x - BOUNDARY_DOT_SIZE / 2, top: y - BOUNDARY_DOT_SIZE / 2, backgroundColor: color },
+                      { left: x - g.dotSize / 2, top: y - g.dotSize / 2, backgroundColor: color },
+                      g.scale < 1 && { width: g.dotSize, height: g.dotSize, borderRadius: g.dotSize / 2, borderWidth: 1 },
                     ]}
                   />
                 );
@@ -429,9 +429,9 @@ export default function BuildInstructionView({
 
             {rows.map((row, i) => {
               const isDone = doneSet.has(row.index);
-              const y = rowTopY(i) + ROW_HEIGHT / 2;
+              const y = g.rowTopY(i) + g.rowHeight / 2;
               return row.knots.map(knot => {
-                const x = knotX(row.pass, knot.displayPos);
+                const x = g.knotX(row.pass, knot.displayPos);
                 if (!knot.isKnot) {
                   // A gap row's own recurring edge position - a derived
                   // pass-through, not a certainty (see patternValidityV2.ts
@@ -449,10 +449,16 @@ export default function BuildInstructionView({
                       style={[
                         s.knot,
                         {
-                          left: x - KNOT_SIZE / 2,
-                          top: y - KNOT_SIZE / 2,
+                          left: x - g.knotSize / 2,
+                          top: y - g.knotSize / 2,
                           backgroundColor: knot.color ?? theme.border,
                           opacity: isDone ? 0.3 : 1,
+                        },
+                        g.scale < 1 && {
+                          width: g.knotSize,
+                          height: g.knotSize,
+                          borderRadius: g.knotSize / 2,
+                          borderWidth: Math.max(1, 3 * g.scale),
                         },
                       ]}
                     />
@@ -462,8 +468,11 @@ export default function BuildInstructionView({
                         style={[
                           s.knotInvalidBorder,
                           {
-                            left: x - KNOT_SIZE / 2 - 3,
-                            top: y - KNOT_SIZE / 2 - 3,
+                            left: x - g.knotSize / 2 - 3,
+                            top: y - g.knotSize / 2 - 3,
+                            width: g.knotSize + 6,
+                            height: g.knotSize + 6,
+                            borderRadius: (g.knotSize + 6) / 2,
                             borderColor: invalidBorderColor,
                             opacity: flashOpacity,
                           },
@@ -485,7 +494,7 @@ export default function BuildInstructionView({
                 <Polygon
                   key={arrow.key}
                   points={ARROW_POINTS}
-                  transform={`translate(${arrow.x}, ${arrow.y}) rotate(${arrow.deg})`}
+                  transform={`translate(${arrow.x}, ${arrow.y}) rotate(${arrow.deg}) scale(${g.scale})`}
                   fill="#ffffff"
                   stroke="#000000"
                   strokeWidth={2.5}
@@ -515,6 +524,7 @@ function makeStyles(theme: Theme) {
       marginBottom: 20,
       paddingHorizontal: 16,
     },
+    legendTxtPhone: { flexShrink: 1 },
     tallyLabel: { fontSize: 13, fontWeight: '700', color: theme.text },
     tallyChip: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     tallyDot: {

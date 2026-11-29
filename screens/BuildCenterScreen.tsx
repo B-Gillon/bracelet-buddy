@@ -15,7 +15,12 @@ import { useBuildProgress } from '../hooks/useBuildProgress';
 import PatternThumbnail from '../components/PatternThumbnail';
 import BuildInstructionView from '../components/BuildInstructionViewV2';
 import TraceableInstructionView from '../components/TraceableInstructionView';
-import { computeFamilyAwareValidity } from '../utils/familyAwareValidity';
+import { checkBuildability } from '../utils/solver/checkBuildability';
+import { NO_BUILD, toDiagramData } from '../utils/solver/diagram';
+import { unpaintedCells } from '../utils/solver/lattice';
+import type { CellRef, SolveResult } from '../utils/solver/types';
+// TEMPORARY comparison switch (?solver=old) - remove after testing is approved.
+import { USE_OLD_SOLVER, runOldCheck } from '../utils/oldSolverSwitch.TEMPORARY';
 import { storageGet, storageSet, STORAGE_KEYS } from '../utils/storage';
 
 // Picker-mode card grid uses the same diamond-math-derived sizing as My
@@ -28,6 +33,9 @@ const THUMBNAIL_WIDTH = CARD_MAX_COLS * CARD_DIAMOND_SIZE;
 const CARD_WIDTH = THUMBNAIL_WIDTH + CARD_PADDING * 2;
 
 const DETAIL_PREVIEW_WIDTH = 480;
+// Below this width the page uses narrower margins so nothing scrolls sideways.
+const PHONE_WIDTH = 600;
+const PHONE_PADDING = 12;
 
 // Copy-to-clipboard for the Practice Tracing export block below and the
 // debug pattern-data export - no clipboard package is installed in this
@@ -63,6 +71,10 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   return false;
 }
 
+// Cells for Design Center to highlight, and the grid they were found in.
+export type ConflictHighlight = { cells: CellRef[]; gridKey: string };
+export const highlightGridKey = (grid: DualGrid) => JSON.stringify([grid.main, grid.gap]);
+
 // What "Yes, Build It!" (which already has the just-saved config/grid in
 // memory) and a picker selection (which only has a clientId, and needs a
 // fetch) both resolve to.
@@ -81,12 +93,11 @@ export default function BuildCenterScreen({
   target: BuildTarget | null;
   onSelectPattern: (clientId: string) => void;
   onChoosePattern: () => void;
-  // Open-gate (see PATTERN-VALIDITY-PLAN.md section 4): a pattern with a
-  // genuine knotting contradiction can't be opened here at all - instead of
-  // showing broken/ambiguous instructions, we hard-block and send the user
-  // back to Design Center (via the same loader App.tsx already uses for "open
-  // from My Designs") to fix it first.
-  onOpenInDesignCenter: (clientId: string) => void;
+  // Open-gate (see PATTERN-VALIDITY-PLAN.md section 4): a pattern that is
+  // unfinished or cannot be tied can't be opened here - we send the user back
+  // to the editor (via the same loader App.tsx already uses for "open from My
+  // Designs"), with the conflict cells to highlight when there are some.
+  onOpenInDesignCenter: (clientId: string, highlight?: ConflictHighlight) => void;
 }) {
   const { user, loading: authLoading } = useAuth();
   const { theme } = useTheme();
@@ -98,6 +109,8 @@ export default function BuildCenterScreen({
   // own full width to scroll a wide diagram properly).
   const { width: windowWidth } = useWindowDimensions();
   const stackPanels = windowWidth < 900;
+  const isPhone = windowWidth < PHONE_WIDTH;
+  const previewWidth = isPhone ? windowWidth - PHONE_PADDING * 2 - 2 : DETAIL_PREVIEW_WIDTH;
 
   // Picker-mode list state - only patterns that have actually been opened
   // in Build Center before (see markBuildStarted below), not every saved
@@ -139,26 +152,52 @@ export default function BuildCenterScreen({
   const { rowTechniques, buildProgress, markRowDone, undoRowDone, setRowTechnique, hasUnsavedChanges, saveNow } =
     useBuildProgress(user, target?.clientId ?? null);
 
-  // Open-gate check - only runs once we actually have grid data (detail
-  // mode). Routes through utils/familyAwareValidity.ts: if the pattern's
-  // main-row colors exactly match the 'diagonal' constructive technique
-  // (utils/patternFamilyDetection.ts), this runs computePatternValidityV2Directed
-  // (same lattice/solver as the general path, search ordered by the known
-  // direction instead of plain palette order - see that function's header
-  // for why this is the real diagonal-specific path rather than a
-  // relabeled general result, and for real step-count evidence). Otherwise
-  // (any 'none' reason), this is byte-for-byte the same as a direct
-  // computePatternValidityV2 call - see familyAwareValidity.ts's own header
-  // and its test file for the checked (not just claimed) guarantee that the
-  // non-diagonal path is unchanged. This IS the live V2 family-aware gate -
-  // there is no separate "Design Center Save" validity check anywhere in
-  // the app; Design Center (BuildScreen.tsx) only runs validity for its own
-  // debounced live-paint highlighting, and that call still uses V1
-  // (utils/patternValidity.ts), which is a separate, legitimate use case.
-  const familyAware = useMemo(
-    () => (detailGrid && detailConfig ? computeFamilyAwareValidity(detailGrid, detailConfig.palette) : null),
-    [detailGrid, detailConfig]
+  // Open-gate. Build Center refuses unfinished patterns; fully painted ones are
+  // checked by utils/solver/ in a web worker. Nothing is stored: it is
+  // recomputed every time a pattern is opened.
+  const unpainted = useMemo(
+    () => (detailGrid ? unpaintedCells(detailGrid).length : 0),
+    [detailGrid]
   );
+  const canCheck = !!detailGrid && !!detailConfig && unpainted === 0;
+
+  const [solved, setSolved] = useState<{ grid: DualGrid; result: SolveResult } | null>(null);
+  useEffect(() => {
+    if (USE_OLD_SOLVER || !detailGrid || !detailConfig || !canCheck) return;
+    const abort = new AbortController();
+    checkBuildability(detailGrid, detailConfig.palette, { signal: abort.signal }).then(result => {
+      if (!abort.signal.aborted) setSolved({ grid: detailGrid, result });
+    });
+    return () => abort.abort();
+  }, [detailGrid, detailConfig, canCheck]);
+
+  // TEMPORARY (?solver=old): the old checks, run only with the switch on.
+  const old = useMemo(
+    () => (USE_OLD_SOLVER && detailGrid && detailConfig && canCheck
+      ? runOldCheck(detailGrid, detailConfig.palette)
+      : null),
+    [detailGrid, detailConfig, canCheck]
+  );
+
+  const result = solved && solved.grid === detailGrid ? solved.result : null;
+  const diagram = useMemo(
+    () => (old ? old.diagram : detailGrid && result ? toDiagramData(detailGrid, result) : NO_BUILD),
+    [old, detailGrid, result]
+  );
+  // 'checking' until there is an answer.
+  const status: 'checking' | 'valid' | 'invalid' | 'unresolved' = old
+    ? old.familyAware.valid
+      ? 'valid'
+      : old.familyAware.renderData.stepLimitReached ? 'unresolved' : 'invalid'
+    : result?.verdict ?? 'checking';
+
+  function handleShowConflict() {
+    if (!target || !detailGrid || !result) return;
+    onOpenInDesignCenter(target.clientId, {
+      cells: result.conflictCells,
+      gridKey: highlightGridKey(detailGrid),
+    });
+  }
 
   // "Practice Tracing" split view (see chat) - a manual, unassisted twin
   // of this same diagram where every line starts blank and you fill it in
@@ -259,13 +298,6 @@ export default function BuildCenterScreen({
     }
     if (!user) return;
 
-    // Landing on a specific pattern's Build Center page IS what "started"
-    // means - mark it here rather than at each individual entry point
-    // ("Yes, Build It!", a picker selection), so it's correct no matter how
-    // this page was reached. Idempotent server-side (only the first call
-    // actually writes anything), so no harm in calling it every time.
-    markBuildStarted(user.id, target.clientId);
-
     if (target.config && target.dualGrid) {
       setDetailConfig(target.config);
       setDetailGrid(target.dualGrid);
@@ -290,6 +322,13 @@ export default function BuildCenterScreen({
     return () => { cancelled = true; };
   }, [target, user]);
 
+  // Opening a pattern's Build Center page IS what "started" means, however the
+  // page was reached - but an unfinished pattern is refused, so it is not
+  // marked. Idempotent server-side (only the first call writes anything).
+  useEffect(() => {
+    if (user && target && canCheck) markBuildStarted(user.id, target.clientId);
+  }, [user, target, canCheck]);
+
   if (authLoading) {
     return (
       <View style={s.container}>
@@ -310,7 +349,7 @@ export default function BuildCenterScreen({
   // Detail mode: a specific pattern was chosen (or just saved).
   if (target) {
     return (
-      <ScrollView contentContainerStyle={[s.container, showTracePuzzle && s.containerWide]}>
+      <ScrollView contentContainerStyle={[s.container, showTracePuzzle && s.containerWide, isPhone && s.containerPhone]}>
         <View style={s.topRow}>
           <TouchableOpacity onPress={handleChoosePattern}>
             <Text style={s.backLink}>← Choose a Different Pattern</Text>
@@ -337,15 +376,12 @@ export default function BuildCenterScreen({
               {detailConfig.cols} x {detailConfig.rows} - {detailConfig.colorCount} colors
             </Text>
 
-            {/* Pattern family classification (utils/familyAwareValidity.ts) -
-                always shown, regardless of which family (or none) was
-                detected, so this label's presence/absence isn't itself a
-                signal of anything - only its text is. */}
-            {familyAware && (
+            {/* TEMPORARY (?solver=old): the old checker's family label. */}
+            {old && (
               <Text style={s.familyLabel}>
-                {familyAware.source === 'diagonal'
-                  ? `🧵 Solved via diagonal fast path (direction: ${familyAware.direction}, ${familyAware.searchSteps} steps)`
-                  : `Pattern family: none (${familyAware.reason})`}
+                {old.familyAware.source === 'diagonal'
+                  ? `🧵 Solved via diagonal fast path (direction: ${old.familyAware.direction}, ${old.familyAware.searchSteps} steps)`
+                  : `Pattern family: none (${old.familyAware.reason})`}
               </Text>
             )}
 
@@ -358,71 +394,118 @@ export default function BuildCenterScreen({
             <View style={s.previewWrapper}>
               <PatternThumbnail
                 dualGrid={detailGrid}
-                fitWidth={DETAIL_PREVIEW_WIDTH}
+                fitWidth={previewWidth}
                 dimmedInstructionRows={new Set(buildProgress)}
               />
             </View>
 
-            {familyAware && !familyAware.valid && !showTracePuzzle ? (
+            {unpainted > 0 ? (
+              // Unfinished: no diagram and no Practice Tracing.
               <View style={s.blockedWrapper}>
-                {familyAware.renderData.stepLimitReached ? (
-                  // Step-cap exhaustion, NOT a proven contradiction (see
-                  // utils/patternValidityV2.ts's own PatternValidityResultV2
-                  // doc comment: stepLimitReached means "inconclusive," not
-                  // "confidently disproven" - contradictions may be empty).
-                  // No "Fix in Design Center" button here since nothing was
-                  // actually proven wrong to go fix.
-                  <>
-                    <Text style={s.blockedTitle}>This Pattern Couldn't Be Fully Checked</Text>
-                    <Text style={s.blockedText}>
-                      This pattern is complex enough that we couldn't finish checking it - it
-                      might still be buildable, we just can't confirm it yet. You can practice
-                      tracing it by hand below in the meantime.
-                    </Text>
-                  </>
-                ) : (
-                  <>
+                <Text style={s.blockedTitle}>Finish Painting First</Text>
+                <Text style={s.blockedText}>
+                  {unpainted === 1
+                    ? 'This pattern still has 1 unpainted cell. Paint it, then open it here.'
+                    : `This pattern still has ${unpainted} unpainted cells. Paint all of them, including the half-diamonds around the edges, then open it here.`}
+                </Text>
+                <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
+                  <Text style={s.blockedBtnTxt}>Back to Design Center</Text>
+                </TouchableOpacity>
+              </View>
+            ) : !showTracePuzzle ? (
+              status === 'checking' ? (
+                <Text style={s.subtitle}>Loading your pattern...</Text>
+              ) : status === 'unresolved' ? (
+                // A time limit or failure, NOT a proven contradiction, so no
+                // button back to the editor.
+                <View style={s.blockedWrapper}>
+                  <Text style={s.blockedTitle}>This Pattern Couldn't Be Fully Checked</Text>
+                  <Text style={s.blockedText}>
+                    This pattern is complex enough that we couldn't finish checking it - it
+                    might still be buildable, we just can't confirm it yet. You can practice
+                    tracing it by hand below in the meantime.
+                  </Text>
+                </View>
+              ) : status === 'invalid' ? (
+                old ? (
+                  // TEMPORARY (?solver=old): the old blocked message.
+                  <View style={s.blockedWrapper}>
                     <Text style={s.blockedTitle}>This Pattern Can't Be Opened Yet</Text>
                     <Text style={s.blockedText}>
                       This pattern can't be opened yet - it has a knotting conflict that needs to be
                       fixed in Design Center first. You can still practice tracing it by hand below,
                       though - that doesn't require it to be fully valid.
                     </Text>
-                    <TouchableOpacity
-                      style={s.blockedBtn}
-                      onPress={() => onOpenInDesignCenter(target.clientId)}
-                    >
+                    <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
                       <Text style={s.blockedBtnTxt}>Fix in Design Center</Text>
                     </TouchableOpacity>
-                  </>
-                )}
-              </View>
-            ) : !showTracePuzzle ? (
-              <BuildInstructionView
-                dualGrid={detailGrid}
-                palette={detailConfig.palette}
-                rowTechniques={rowTechniques}
-                buildProgress={buildProgress}
-                onMarkRowDone={markRowDone}
-                onUndoRowDone={undoRowDone}
-                onSetRowTechnique={setRowTechnique}
-              />
+                  </View>
+                ) : (
+                  <View style={s.blockedWrapper}>
+                    <Text style={s.blockedTitle}>This Pattern Can't Be Tied As Painted</Text>
+                    {result && result.conflictCells.length > 0 ? (
+                      <>
+                        <Text style={s.blockedText}>
+                          {result.conflictCells.length === 1
+                            ? 'No build can match the highlighted cell. Change it, then open it here again. There may be other conflicts.'
+                            : `No build can match all ${result.conflictCells.length} highlighted cells at once. Change at least one of them, then open it here again. There may be other conflicts.`}
+                        </Text>
+                        <TouchableOpacity style={s.blockedBtn} onPress={handleShowConflict}>
+                          <Text style={s.blockedBtnTxt}>Show Me in Design Center</Text>
+                        </TouchableOpacity>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={s.blockedText}>
+                          We couldn't find a way to tie this pattern, and couldn't pin down which cells
+                          are responsible in time.
+                        </Text>
+                        <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
+                          <Text style={s.blockedBtnTxt}>Back to Design Center</Text>
+                        </TouchableOpacity>
+                      </>
+                    )}
+                  </View>
+                )
+              ) : (
+                <>
+                  {/* TEMPORARY PLACEHOLDER - final wording not yet approved. */}
+                  {result?.notice.applies && (
+                    <View style={s.tempNotice}>
+                      <Text style={s.tempNoticeTag}>TEMPORARY PLACEHOLDER</Text>
+                      <Text style={s.blockedText}>No build can match all of the painted end half-diamonds.</Text>
+                    </View>
+                  )}
+                  <BuildInstructionView
+                    dualGrid={detailGrid}
+                    palette={detailConfig.palette}
+                    diagram={diagram}
+                    rowTechniques={rowTechniques}
+                    buildProgress={buildProgress}
+                    onMarkRowDone={markRowDone}
+                    onUndoRowDone={undoRowDone}
+                    onSetRowTechnique={setRowTechnique}
+                  />
+                </>
+              )
             ) : null}
 
             {/* Practice Tracing toggle - deliberately available even when the
                 pattern is blocked above (that's the whole point: working
                 through a pattern that's currently too hard to build, by
                 hand, side by side with the real computed answer). */}
-            <TouchableOpacity
-              style={s.tracePuzzleToggle}
-              onPress={() => setShowTracePuzzle(v => !v)}
-            >
-              <Text style={s.tracePuzzleToggleTxt}>
-                {showTracePuzzle ? '← Hide Practice Tracing' : '✏️ Practice Tracing (Split View)'}
-              </Text>
-            </TouchableOpacity>
+            {unpainted === 0 && (
+              <TouchableOpacity
+                style={s.tracePuzzleToggle}
+                onPress={() => setShowTracePuzzle(v => !v)}
+              >
+                <Text style={s.tracePuzzleToggleTxt}>
+                  {showTracePuzzle ? '← Hide Practice Tracing' : '✏️ Practice Tracing (Split View)'}
+                </Text>
+              </TouchableOpacity>
+            )}
 
-            {showTracePuzzle && (
+            {showTracePuzzle && unpainted === 0 && (
               <>
                 <View style={s.tracePuzzleSharedHeader}>
                   <Text style={s.splitPaneLabel}>
@@ -463,24 +546,29 @@ export default function BuildCenterScreen({
                   {!stackPanels && (
                     <View style={s.splitPane}>
                       <Text style={s.splitPaneLabel}>The real computed answer</Text>
-                      <ScrollView horizontal>
-                        <BuildInstructionView
-                          dualGrid={detailGrid}
-                          palette={detailConfig.palette}
-                          rowTechniques={rowTechniques}
-                          buildProgress={[]}
-                          onMarkRowDone={() => {}}
-                          onUndoRowDone={() => {}}
-                          hideHeader
-                        />
-                      </ScrollView>
+                      {status === 'checking' ? (
+                        <Text style={s.subtitle}>Loading your pattern...</Text>
+                      ) : (
+                        <ScrollView horizontal>
+                          <BuildInstructionView
+                            dualGrid={detailGrid}
+                            palette={detailConfig.palette}
+                            diagram={diagram}
+                            rowTechniques={rowTechniques}
+                            buildProgress={[]}
+                            onMarkRowDone={() => {}}
+                            onUndoRowDone={() => {}}
+                            hideHeader
+                          />
+                        </ScrollView>
+                      )}
                     </View>
                   )}
                 </View>
               </>
             )}
 
-            {showTracePuzzle && Object.keys(traceGuesses).length > 0 && (
+            {showTracePuzzle && unpainted === 0 && Object.keys(traceGuesses).length > 0 && (
               <View style={s.exportWrapper}>
                 <View style={s.exportHeaderRow}>
                   <Text style={s.exportLabel}>
@@ -546,6 +634,7 @@ function makeStyles(theme: Theme) {
   return StyleSheet.create({
     container: { flex: 1, padding: 40, maxWidth: 960, width: '100%', alignSelf: 'center', gap: 4 },
     containerWide: { maxWidth: 1600 },
+    containerPhone: { padding: PHONE_PADDING },
     title:     { fontSize: 26, fontWeight: '700', color: theme.text, marginBottom: 4, textAlign: 'center' },
     subtitle:  { fontSize: 13, color: theme.textFaint, textAlign: 'center', marginBottom: 12 },
     errorTxt:  { fontSize: 12, color: theme.danger, textAlign: 'center', marginBottom: 12 },
@@ -628,6 +717,20 @@ function makeStyles(theme: Theme) {
     blockedText:  { fontSize: 13, color: theme.textSubtle, textAlign: 'center', lineHeight: 19 },
     blockedBtn:   { borderRadius: 8, paddingVertical: 10, paddingHorizontal: 16, backgroundColor: theme.purple },
     blockedBtnTxt:{ fontSize: 13, fontWeight: '700', color: theme.textOnPurple },
+
+    tempNotice: {
+      alignSelf: 'center',
+      alignItems: 'center',
+      gap: 4,
+      maxWidth: 480,
+      marginBottom: 12,
+      padding: 12,
+      borderWidth: 2,
+      borderStyle: 'dashed',
+      borderColor: theme.danger,
+      borderRadius: 8,
+    },
+    tempNoticeTag: { fontSize: 11, fontWeight: '700', color: theme.danger },
 
     tracePuzzleToggle: {
       alignSelf: 'center',
