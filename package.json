@@ -16,6 +16,9 @@
   },
   "devDependencies": {
     "@types/react": "~19.2.2",
+    "cadical-wasm": "0.1.2",
+    "esbuild": "0.28.2",
+    "logic-solver": "2.0.1",
     "typescript": "~6.0.3"
   },
   "scripts": {
