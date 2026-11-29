@@ -1,5 +1,7 @@
 # Pattern Physical-Validity Checking: Design Plan
 
+> **SUPERSEDED (2026-11-29, Brandon):** the "validation trigger is Save only" decision (sections 4, 5, 8 and 9) no longer applies. Save runs **no** validity check and shows no invalid popup or highlighting. The check runs **only in Build Center**, using `utils/solver/` (see its README), and Build Center also refuses patterns with any unpainted cell. Live highlighting in Design Center, the editor preview and "Check Pattern" are unchanged.
+
 Status: **implemented and shipped.** `utils/patternValidity.ts` (`computePatternValidity`) is the real, working algorithm - its own top-of-file comment is now the authoritative, detailed account of the design (superseding sections 1-3 below, which are the original pre-build plan and are kept only for history). **Read section 9 first** for where things actually landed, including a real hand-verified case where a pattern turned out to be genuinely, provably unbuildable - not a bug. Written up as its own doc (separate from `BUILD-CENTER-INSTRUCTIONS-PLAN.md`) specifically so a fresh chat session can pick this up without wading through the two failed attempts and the long back-and-forth that produced this plan - read this doc fully before touching the algorithm again.
 
 ## 1. The physical rule this all rests on
