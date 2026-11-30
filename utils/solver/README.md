@@ -38,11 +38,10 @@ order: diamond sections (`main`, `gap`, as above) and single stripe rows
 - Among valid builds: painted end half-diamonds first (as below), then the fewest
   side changes from one stripe to the next, then the preferred side at the
   earliest stripe. `preferredSide` ('left' by default) only breaks ties.
-- A stripe on the other side has `otherSide`: 'required' (no build has it on the
-  preferred side), 'ends' (that would lose a matched end half-diamond) or
-  'changes' (more side changes, or an earlier row would have to move). In a
-  pattern with no diamonds every build can be mirrored, so it is never
-  'required'.
+- A stripe on the other side has `otherSide`, judged with the stripes before it
+  kept on their chosen sides: 'required' (no build then has it on the preferred
+  side), 'ends' (that would lose a matched end half-diamond) or 'changes' (it
+  would take more side changes).
 - `build.sections` lists each section; `conflictStripes` and `sideChanges` are
   set where they apply. `diagram.ts` does not draw sections yet.
 

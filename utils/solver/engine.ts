@@ -206,20 +206,30 @@ function chooseSides(m: Model, assumed: number[], preferred: Side, deadline: num
   return { assumed: fixed, changes: low };
 }
 
-// Why each of these stripes is not on the preferred side. `hard` keeps the
+// Why each of these stripes is not on the preferred side, with the stripes
+// before it kept on the sides in `sides` (true for right). `hard` keeps the
 // verdict's paint only; `matched` also keeps the end half-diamonds that the
 // chosen build matches. null if the time limit cut it short.
-function otherSideReasons(m: Model, others: number[], hard: number[], matched: number[], preferred: Side, deadline: number) {
+function otherSideReasons(
+  m: Model,
+  others: number[],
+  sides: boolean[],
+  hard: number[],
+  matched: number[],
+  preferred: Side,
+  deadline: number,
+) {
   const reasons = new Map<number, OtherSideReason>();
   for (const i of others) {
     const wanted = preferred === 'right' ? m.side[i] : -m.side[i];
-    const anyBuild = m.sat.solve([...hard, wanted], deadline);
+    const earlier = sides.slice(0, i).map((right, j) => (right ? m.side[j] : -m.side[j]));
+    const anyBuild = m.sat.solve([...hard, ...earlier, wanted], deadline);
     if (anyBuild === 'unknown') return null;
     if (anyBuild === 'unsat') {
       reasons.set(i, 'required');
       continue;
     }
-    const sameEnds = m.sat.solve([...matched, wanted], deadline);
+    const sameEnds = m.sat.solve([...matched, ...earlier, wanted], deadline);
     if (sameEnds === 'unknown') return null;
     reasons.set(i, sameEnds === 'unsat' ? 'ends' : 'changes');
   }
@@ -291,10 +301,9 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
           .filter((n) => !paintEdges(n).some((e) => colorOf(e) === n.color))
           .map((n) => nodeCell(lat, n));
     // asked last: these solves replace the model that was read above
-    const others = lat.stripes
-      .map((_, i) => i)
-      .filter((i) => (fromRight.get(lat.stripes[i].section) ? 'right' : 'left') !== preferred);
-    const reasons = otherSideReasons(m, others, base, assumed, preferred, deadline);
+    const sides = lat.stripes.map((s) => fromRight.get(s.section) === true);
+    const others = sides.map((_, i) => i).filter((i) => sides[i] !== (preferred === 'right'));
+    const reasons = otherSideReasons(m, others, sides, base, assumed, preferred, deadline);
     if (!reasons) return null;
     for (const [i, reason] of reasons) {
       const part = sections.find((x) => x.section === lat.stripes[i].section);

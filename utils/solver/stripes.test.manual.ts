@@ -77,11 +77,11 @@ function replay(pattern: StripedInput, result: SolveResult): string {
 
 // Every start coloring and every side per row: the fewest side changes and,
 // among those, the preferred side as early as possible. `reasons` has a letter
-// per row: '-' preferred side, 'R' required, 'C' to save side changes. null when
-// nothing works.
+// per row: '-' preferred side, 'R' required with the earlier rows as chosen, 'C'
+// to save side changes. null when nothing works.
 function bruteForce(strings: number, rows: string, preferred: 'l' | 'r' = 'l') {
   let best: { changes: number; sides: string; reasons: string } | null = null;
-  const possible = Array.from({ length: rows.length }, () => new Set<string>());
+  const working: string[] = [];
   const first = (a: string, b: string) => {
     const i = [...a].findIndex((s, j) => s !== b[j]);
     return i >= 0 && a[i] === preferred;
@@ -98,14 +98,15 @@ function bruteForce(strings: number, rows: string, preferred: 'l' | 'r' = 'l') {
       order = text[i] === 'l' ? [...order.slice(1), leader] : [leader, ...order.slice(0, -1)];
     });
     if (!ok) continue; // unneeded strings can take any painted color
-    [...text].forEach((s, i) => possible[i].add(s));
+    working.push(text);
     const changes = [...text].filter((s, i) => i > 0 && s !== text[i - 1]).length;
     if (!best || changes < best.changes || (changes === best.changes && first(text, best.sides)))
       best = { changes, sides: text, reasons: '' };
   }
   if (best) {
-    best.reasons = [...best.sides]
-      .map((s, i) => (s === preferred ? '-' : possible[i].has(preferred) ? 'C' : 'R'))
+    const chosen = best.sides;
+    best.reasons = [...chosen]
+      .map((s, i) => (s === preferred ? '-' : working.some((w) => w.startsWith(chosen.slice(0, i) + preferred)) ? 'C' : 'R'))
       .join('');
   }
   return best;
@@ -113,13 +114,13 @@ function bruteForce(strings: number, rows: string, preferred: 'l' | 'r' = 'l') {
 
 // Any start, any knot choices, any sides: can the sections be tied on 4 strings?
 // End middle half-diamonds are not looked at, nor anything in an end at a seam.
-// `only` limits one stripe (by section number) to one side.
-function bruteMixed(sections: Section[], only?: { section: number; side: Side }): boolean {
+// `only` limits stripes (by section number) to one side.
+function bruteMixed(sections: Section[], only?: Map<number, Side>): boolean {
   const go = (i: number, strings: string[]): boolean => {
     if (i === sections.length) return true;
     const section = sections[i];
     if (section.type === 'stripe') {
-      const may = (side: Side) => only?.section !== i || only.side === side;
+      const may = (side: Side) => (only?.get(i) ?? side) === side;
       return (
         (may('left') && strings[0] === section.color && go(i + 1, [...strings.slice(1), strings[0]])) ||
         (may('right') && strings[3] === section.color && go(i + 1, [strings[3], ...strings.slice(0, 3)]))
@@ -237,6 +238,13 @@ export async function stripeTests(check: Check, run: Run) {
   }
   check('stripes: a row can change side to match an end', forEnds === 'ok', forEnds || 'no such pattern found');
 
+  // a turn forced by the colors, given the rows before, is 'required'
+  const forced = await valid('forced turn', striped(2, stripes('RB')));
+  const turned = await valid('forced straight back', striped(2, stripes('RR')));
+  check('stripes: RB stays left, RR is left either way', reasonsOf(forced) === '--' && sidesOf(turned) === 'll');
+  const mustTurn = await valid('row that has to turn', striped(2, stripes('RBB')));
+  check('stripes: a turn the colors force is required', /R/.test(reasonsOf(mustTurn)), `${sidesOf(mustTurn)} ${reasonsOf(mustTurn)}`);
+
   // diamonds and stripes together
   await valid('between diamond sections', striped(4, [block(2, 2, 'R'), ...stripes('RR'), block(2, 2, 'R')]));
   // seams: the half-diamonds next to a stripe never decide the verdict
@@ -283,15 +291,19 @@ export async function stripeTests(check: Check, run: Run) {
     const possible = bruteMixed(sections);
     if (possible) found++;
     if (result.verdict !== (possible ? 'valid' : 'invalid') || (possible && replay(pattern, result))) differ++;
-    // 'required' means no build has that row on the preferred side
+    // 'required': no build has that row on the preferred side with the rows
+    // before it as chosen
     for (const preferredSide of ['left', 'right'] as const) {
       const built = preferredSide === 'left' ? result : await run({ ...pattern, preferredSide });
+      const earlier = new Map<number, Side>();
       for (const part of built.build?.sections ?? []) {
         if (part.type !== 'stripe') continue;
+        const before = new Map(earlier);
+        earlier.set(part.section, part.side);
         if ((part.side === preferredSide) !== (part.otherSide === undefined)) badReason++;
         if (part.side === preferredSide) continue;
         if (part.otherSide) seen[part.otherSide]++;
-        const could = bruteMixed(sections, { section: part.section, side: preferredSide });
+        const could = bruteMixed(sections, before.set(part.section, preferredSide));
         if ((part.otherSide === 'required') === could) badReason++;
       }
     }

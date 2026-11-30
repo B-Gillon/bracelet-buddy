@@ -18,11 +18,11 @@ export type SolverInput = PatternInput | StripedInput;
 // The side a stripe's leading string starts from (position 0 is 'left').
 export type Side = 'left' | 'right';
 
-// Why a stripe starts on the side that is not preferred.
-// 'required': no build at all has this row on the preferred side.
+// Why a stripe starts on the side that is not preferred, judged with the stripes
+// before it kept on their chosen sides.
+// 'required': no build then has this row on the preferred side.
 // 'ends': one does, but it loses a painted end half-diamond that the chosen
-// build matches. 'changes': neither; it would take more side changes, or move
-// an earlier row off the preferred side.
+// build matches. 'changes': neither; it would take more side changes.
 export type OtherSideReason = 'required' | 'ends' | 'changes';
 
 // 'unresolved' means unknown (a time limit, or the solver could not start).
