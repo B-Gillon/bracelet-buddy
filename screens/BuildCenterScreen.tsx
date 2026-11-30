@@ -469,11 +469,12 @@ export default function BuildCenterScreen({
                 )
               ) : (
                 <>
-                  {/* TEMPORARY PLACEHOLDER - final wording not yet approved. */}
                   {result?.notice.applies && (
-                    <View style={s.tempNotice}>
-                      <Text style={s.tempNoticeTag}>TEMPORARY PLACEHOLDER</Text>
-                      <Text style={s.blockedText}>No build can match all of the painted end half-diamonds.</Text>
+                    <View style={s.notice}>
+                      <Text style={s.blockedText}>
+                        No build can match all of the painted end half-diamonds. Some ends will look
+                        different from your painting.
+                      </Text>
                     </View>
                   )}
                   <BuildInstructionView
@@ -718,19 +719,16 @@ function makeStyles(theme: Theme) {
     blockedBtn:   { borderRadius: 8, paddingVertical: 10, paddingHorizontal: 16, backgroundColor: theme.purple },
     blockedBtnTxt:{ fontSize: 13, fontWeight: '700', color: theme.textOnPurple },
 
-    tempNotice: {
+    notice: {
       alignSelf: 'center',
-      alignItems: 'center',
-      gap: 4,
       maxWidth: 480,
       marginBottom: 12,
       padding: 12,
-      borderWidth: 2,
-      borderStyle: 'dashed',
-      borderColor: theme.danger,
+      borderWidth: 1,
+      borderColor: theme.border,
       borderRadius: 8,
+      backgroundColor: theme.surfaceMuted,
     },
-    tempNoticeTag: { fontSize: 11, fontWeight: '700', color: theme.danger },
 
     tracePuzzleToggle: {
       alignSelf: 'center',
