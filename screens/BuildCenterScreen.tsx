@@ -251,18 +251,18 @@ export default function BuildCenterScreen({
     });
   }
 
-  // The pattern's own real starting colors (row 1 is always a full main
-  // row - see BuildInstructionView's colorTally note for why that's
-  // reliable). dualGrid.main is [widthIndex][lengthIndex] (confirmed
-  // directly against real data earlier in this conversation - NOT
-  // [row][col] in the row-1-first sense), so row 1's colors are
-  // main[r][0] for every width index r, not main[0].
+  // The colors Practice Tracing offers: those of the start strings of the
+  // solver's build. Where there is no build (still checking, invalid,
+  // unresolved, or ?solver=old) it falls back to Row 1's painted colors.
+  // dualGrid.main is [widthIndex][lengthIndex], so row 1 is main[r][0].
   const tracePalette = useMemo(() => {
     if (!detailGrid) return [];
-    const widthCount = detailGrid.main.length;
-    const rowOne = Array.from({ length: widthCount }, (_, r) => detailGrid.main[r]?.[0] ?? null);
-    return Array.from(new Set(rowOne.filter((c): c is string => c != null)));
-  }, [detailGrid]);
+    const colors =
+      !old && result?.build
+        ? result.build.start
+        : detailGrid.main.map(row => row[0] ?? null);
+    return Array.from(new Set(colors.filter((c): c is string => c != null)));
+  }, [detailGrid, old, result]);
 
   // Guards against losing progress on a real page close/refresh - only
   // fires while there's a genuine unsaved change sitting in the (brief)
