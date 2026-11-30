@@ -546,7 +546,9 @@ export default function BuildCenterScreen({
               <>
                 <View style={s.tracePuzzleSharedHeader}>
                   <Text style={s.splitPaneLabel}>
-                    {tracePalette.length} starting color{tracePalette.length === 1 ? '' : 's'}:
+                    {tracePalette.length}{' '}
+                    {!old && (status === 'invalid' || status === 'unresolved') ? 'painted' : 'starting'}{' '}
+                    color{tracePalette.length === 1 ? '' : 's'}:
                   </Text>
                   <View style={s.tracePuzzleSwatchRow}>
                     {tracePalette.map(c => (
