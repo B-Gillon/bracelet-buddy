@@ -168,6 +168,8 @@ function makeStyles(theme: Theme) {
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 4,
+      // Without this the row keeps its full width on a phone and never wraps.
+      flexShrink: 1,
     },
     navBtn: {
       paddingVertical: 8,

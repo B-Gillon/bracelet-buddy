@@ -111,6 +111,12 @@ export default function BuildCenterScreen({
   const stackPanels = windowWidth < 900;
   const isPhone = windowWidth < PHONE_WIDTH;
   const previewWidth = isPhone ? windowWidth - PHONE_PADDING * 2 - 2 : DETAIL_PREVIEW_WIDTH;
+  // Phone picker cards fill the screen; their diamonds shrink so a card still
+  // shows the same CARD_MAX_COLS columns.
+  const cardWidth = isPhone ? windowWidth - PHONE_PADDING * 2 : CARD_WIDTH;
+  const cardDiamondSize = isPhone
+    ? Math.min(CARD_DIAMOND_SIZE, (cardWidth - CARD_PADDING * 2 - 4) / CARD_MAX_COLS)
+    : CARD_DIAMOND_SIZE;
 
   // Picker-mode list state - only patterns that have actually been opened
   // in Build Center before (see markBuildStarted below), not every saved
@@ -592,7 +598,7 @@ export default function BuildCenterScreen({
 
   // Picker mode: no pattern chosen yet.
   return (
-    <ScrollView contentContainerStyle={s.container}>
+    <ScrollView contentContainerStyle={[s.container, isPhone && s.containerPhone]}>
       <Text style={s.title}>Build Center</Text>
       <Text style={s.subtitle}>Pick up where you left off on a bracelet you've started building.</Text>
 
@@ -609,13 +615,13 @@ export default function BuildCenterScreen({
         {(patterns ?? []).map(p => (
           <TouchableOpacity
             key={p.clientId}
-            style={s.card}
+            style={[s.card, { width: cardWidth }]}
             onPress={() => onSelectPattern(p.clientId)}
           >
             <View style={s.thumbnailWrapper}>
               <PatternThumbnail
                 dualGrid={{ main: p.gridMain, gap: p.gridGap }}
-                diamondSize={CARD_DIAMOND_SIZE}
+                diamondSize={cardDiamondSize}
                 maxCols={CARD_MAX_COLS}
               />
             </View>
