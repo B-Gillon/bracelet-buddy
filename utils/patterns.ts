@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
-import { PatternConfig, DualGrid, PatternGrid, RowTechniques, BuildProgress } from '../types/pattern';
+import { normalizeStripes, stripesField } from './stripes';
+import { PatternConfig, DualGrid, PatternGrid, Stripe, RowTechniques, BuildProgress } from '../types/pattern';
 
 // Displays the database-generated identity as a fixed 6-digit code
 // (e.g. "000001"), rather than a raw integer - the underlying column
@@ -21,6 +22,7 @@ export type SavedPatternSummary = {
   createdAt: number;
   gridMain: PatternGrid;
   gridGap: PatternGrid;
+  stripes: Stripe[];
 };
 
 export type StartedPatternSummary = SavedPatternSummary & {
@@ -65,6 +67,7 @@ export async function savePattern(
         rows: config.rows,
         grid_main: dualGrid.main,
         grid_gap: dualGrid.gap,
+        stripes: dualGrid.stripes ?? [],
         updated_at: new Date(config.updatedAt).toISOString(),
       },
       { onConflict: 'user_id,client_id' }
@@ -146,7 +149,7 @@ export async function listPatterns(
 ): Promise<{ patterns: SavedPatternSummary[] | null; error: string | null }> {
   const { data, error } = await supabase
     .from('patterns')
-    .select('client_id, display_number, name, type, color_count, palette, cols, rows, updated_at, created_at, grid_main, grid_gap')
+    .select('client_id, display_number, name, type, color_count, palette, cols, rows, updated_at, created_at, grid_main, grid_gap, stripes')
     .eq('user_id', userId)
     .is('deleted_at', null)
     .order('display_number', { ascending: true });
@@ -166,6 +169,7 @@ export async function listPatterns(
     createdAt: new Date(row.created_at).getTime(),
     gridMain: row.grid_main,
     gridGap: row.grid_gap,
+    stripes: normalizeStripes(row.stripes, row.cols),
   }));
 
   return { patterns, error: null };
@@ -202,7 +206,7 @@ export async function listStartedPatterns(
 ): Promise<{ patterns: StartedPatternSummary[] | null; error: string | null }> {
   const { data, error } = await supabase
     .from('patterns')
-    .select('client_id, display_number, name, type, color_count, palette, cols, rows, updated_at, created_at, grid_main, grid_gap, build_started_at')
+    .select('client_id, display_number, name, type, color_count, palette, cols, rows, updated_at, created_at, grid_main, grid_gap, stripes, build_started_at')
     .eq('user_id', userId)
     .is('deleted_at', null)
     .not('build_started_at', 'is', null)
@@ -223,6 +227,7 @@ export async function listStartedPatterns(
     createdAt: new Date(row.created_at).getTime(),
     gridMain: row.grid_main,
     gridGap: row.grid_gap,
+    stripes: normalizeStripes(row.stripes, row.cols),
     buildStartedAt: new Date(row.build_started_at).getTime(),
   }));
 
@@ -258,6 +263,7 @@ export async function loadPattern(
   const dualGrid: DualGrid = {
     main: data.grid_main,
     gap: data.grid_gap,
+    ...stripesField(normalizeStripes(data.stripes, data.cols)),
   };
 
   return { config, dualGrid, error: null };

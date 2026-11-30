@@ -7,12 +7,13 @@ export type Profile = {
   username: string | null;
   country: string | null;
   avatar_id: string | null;
+  preferred_start_side: 'left' | 'right';
   created_at: string;
   updated_at: string;
 };
 
 export type ProfileUpdate = Partial<
-  Pick<Profile, 'first_name' | 'last_name' | 'username' | 'country' | 'avatar_id'>
+  Pick<Profile, 'first_name' | 'last_name' | 'username' | 'country' | 'avatar_id' | 'preferred_start_side'>
 >;
 
 export async function getProfile(

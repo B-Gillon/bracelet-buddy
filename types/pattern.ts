@@ -25,9 +25,17 @@ export function createEmptyGrid(cols: number, rows: number): PatternGrid {
 // truth for what that number actually is.
 export const DEFAULT_PATTERN_NAME = 'New Bracelet';
 
+// One stripe row, tied after the first `after` main columns (0 to cols).
+// Stripes with the same `after` are tied in list order. color null = unpainted.
+export interface Stripe {
+  after: number;
+  color: CellState;
+}
+
 export interface DualGrid {
   main: PatternGrid;
   gap:  PatternGrid;
+  stripes?: Stripe[]; // left out when the pattern has none
 }
 
 // Build Center instructions - see utils/knotInstructions.ts for how these

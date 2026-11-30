@@ -1,5 +1,6 @@
 import { Dispatch, SetStateAction } from 'react';
 import { DualGrid, PatternConfig } from '../types/pattern';
+import { shiftStripes, clampStripes } from '../utils/stripes';
 
 // Row/column resize operations for BuildScreen - each one pushes an undo
 // step, mutates dualGrid (adding a row/column of blanks, or trimming one),
@@ -18,14 +19,14 @@ export function useGridDimensions(
     pushHistory();
     const newMainRow = Array.from({ length: config.cols }, (): null => null);
     const newGapRow  = Array.from({ length: config.cols + 1 }, (): null => null);
-    setDualGrid(prev => ({ main: [newMainRow, ...prev.main], gap: [newGapRow, ...prev.gap] }));
+    setDualGrid(prev => ({ ...prev, main: [newMainRow, ...prev.main], gap: [newGapRow, ...prev.gap] }));
     onConfigChange({ ...config, rows: config.rows + 1, updatedAt: Date.now() });
   }
 
   function removeRowTop() {
     if (config.rows <= 1) return;
     pushHistory();
-    setDualGrid(prev => ({ main: prev.main.slice(1), gap: prev.gap.slice(1) }));
+    setDualGrid(prev => ({ ...prev, main: prev.main.slice(1), gap: prev.gap.slice(1) }));
     onConfigChange({ ...config, rows: config.rows - 1, updatedAt: Date.now() });
   }
 
@@ -33,20 +34,21 @@ export function useGridDimensions(
     pushHistory();
     const newMainRow = Array.from({ length: config.cols }, (): null => null);
     const newGapRow  = Array.from({ length: config.cols + 1 }, (): null => null);
-    setDualGrid(prev => ({ main: [...prev.main, newMainRow], gap: [...prev.gap, newGapRow] }));
+    setDualGrid(prev => ({ ...prev, main: [...prev.main, newMainRow], gap: [...prev.gap, newGapRow] }));
     onConfigChange({ ...config, rows: config.rows + 1, updatedAt: Date.now() });
   }
 
   function removeRowBottom() {
     if (config.rows <= 1) return;
     pushHistory();
-    setDualGrid(prev => ({ main: prev.main.slice(0, -1), gap: prev.gap.slice(0, -1) }));
+    setDualGrid(prev => ({ ...prev, main: prev.main.slice(0, -1), gap: prev.gap.slice(0, -1) }));
     onConfigChange({ ...config, rows: config.rows - 1, updatedAt: Date.now() });
   }
 
   function increaseLength() {
     pushHistory();
     setDualGrid(prev => ({
+      ...prev,
       main: prev.main.map(row => [...row, null]),
       gap:  prev.gap.map(row => [...row, null]),
     }));
@@ -57,8 +59,10 @@ export function useGridDimensions(
     if (config.cols <= 1) return;
     pushHistory();
     setDualGrid(prev => ({
+      ...prev,
       main: prev.main.map(row => row.slice(0, -1)),
       gap:  prev.gap.map(row => row.slice(0, -1)),
+      ...(prev.stripes && { stripes: clampStripes(prev, config.cols - 1) }),
     }));
     onConfigChange({ ...config, cols: config.cols - 1, updatedAt: Date.now() });
   }
@@ -66,8 +70,10 @@ export function useGridDimensions(
   function addColumnLeft() {
     pushHistory();
     setDualGrid(prev => ({
+      ...prev,
       main: prev.main.map(row => [null, ...row]),
       gap:  prev.gap.map(row => [null, ...row]),
+      ...(prev.stripes && { stripes: shiftStripes(prev, 1) }),
     }));
     onConfigChange({ ...config, cols: config.cols + 1, updatedAt: Date.now() });
   }
@@ -76,8 +82,10 @@ export function useGridDimensions(
     if (config.cols <= 1) return;
     pushHistory();
     setDualGrid(prev => ({
+      ...prev,
       main: prev.main.map(row => row.slice(1)),
       gap:  prev.gap.map(row => row.slice(1)),
+      ...(prev.stripes && { stripes: shiftStripes(prev, -1) }),
     }));
     onConfigChange({ ...config, cols: config.cols - 1, updatedAt: Date.now() });
   }

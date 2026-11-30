@@ -30,7 +30,11 @@ export type FloatingOp = {
 };
 
 export function snapshotGrid(grid: DualGrid): DualGrid {
-  return { main: grid.main.map(row => row.slice()), gap: grid.gap.map(row => row.slice()) };
+  return {
+    main: grid.main.map(row => row.slice()),
+    gap: grid.gap.map(row => row.slice()),
+    ...(grid.stripes && { stripes: grid.stripes.map(s => ({ ...s })) }),
+  };
 }
 
 export function createDualGrid(mainRows: number, mainCols: number): DualGrid {

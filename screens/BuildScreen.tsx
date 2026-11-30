@@ -562,7 +562,7 @@ export default function BuildScreen({
           grid[r][c] = color;
         }
       });
-      return { main: newMain, gap: newGap };
+      return { ...prev, main: newMain, gap: newGap };
     });
   }
 
@@ -591,7 +591,7 @@ export default function BuildScreen({
           grid[r][c] = color;
         }
       });
-      return { main: newMain, gap: newGap };
+      return { ...prev, main: newMain, gap: newGap };
     });
     setSelectedCells(newSelection);
   }
@@ -620,6 +620,9 @@ export default function BuildScreen({
     setDualGrid(prev => ({
       main: prev.main.map(row => row.map(cell => (cell && map.has(cell) ? map.get(cell)! : cell))),
       gap:  prev.gap.map(row => row.map(cell => (cell && map.has(cell) ? map.get(cell)! : cell))),
+      ...(prev.stripes && {
+        stripes: prev.stripes.map(x => (x.color && map.has(x.color) ? { ...x, color: map.get(x.color)! } : x)),
+      }),
     }));
   }
 
@@ -651,7 +654,7 @@ export default function BuildScreen({
             grid[cell.r][cell.c] = null;
           }
         }
-        return { main: newMain, gap: newGap };
+        return { ...prev, main: newMain, gap: newGap };
       });
     }
 
@@ -705,7 +708,7 @@ export default function BuildScreen({
         grid[destR][destC] = cell.color;
       }
 
-      return { main: newMain, gap: newGap };
+      return { ...prev, main: newMain, gap: newGap };
     });
 
     pushHistory(floatingOp.beforeSnapshot);

@@ -1,5 +1,7 @@
 // Tests for stripe rows. Run with the rest:  npm run test:solver
 // The brute force and the checker below share no code with the solver.
+import { createDualGrid, snapshotGrid } from '../gridEditing';
+import { clampStripes, normalizeStripes, shiftStripes, stripesField } from '../stripes';
 import { checkBuildability } from './checkBuildability';
 import { rawRows } from './lattice';
 import type { PatternInput, Section, Side, SolveResult, StripedInput } from './types';
@@ -332,6 +334,23 @@ export async function stripeTests(check: Check, run: Run) {
   // size
   const big = await valid('100 rows on 16 strings', striped(16, stripes('RRRBBBGGG'.repeat(11) + 'R')));
   console.log(`stripes: 100 rows on 16 strings in ${big.seconds}s with ${big.sideChanges} side changes`);
+
+  // stored stripes: cleaned on load, kept by copies and column changes
+  const stored = [{ after: 9, color: 'R' }, { after: 1, color: null }, { after: -2, color: 'B' }, { after: 1, color: 'G' }, { after: 0.5, color: 'R' }, null, 'x'];
+  check(
+    'stripes: stored data is cleaned and ordered',
+    JSON.stringify(normalizeStripes(stored, 3)) ===
+      JSON.stringify([{ after: 0, color: 'B' }, { after: 1, color: null }, { after: 1, color: 'G' }, { after: 3, color: 'R' }]),
+  );
+  check('stripes: anything else loads as none', normalizeStripes(null, 3).length === 0 && !('stripes' in stripesField([])));
+  const grid = { ...createDualGrid(2, 3), stripes: [{ after: 0, color: 'R' }, { after: 3, color: 'B' }] };
+  const copy = snapshotGrid(grid);
+  copy.stripes![0].color = 'G';
+  check('stripes: a snapshot is its own copy', grid.stripes[0].color === 'R' && copy.stripes!.length === 2);
+  check('stripes: a plain snapshot has no stripes field', !('stripes' in snapshotGrid(createDualGrid(2, 3))));
+  const places = (x?: { after: number }[]) => x?.map((y) => y.after).join();
+  check('stripes: column added or removed at the left', places(shiftStripes(grid, 1)) === '1,4' && places(shiftStripes(grid, -1)) === '0,2');
+  check('stripes: column removed at the right', places(clampStripes(grid, 2)) === '0,2');
 
   await goldenStripes(check, valid);
 }
