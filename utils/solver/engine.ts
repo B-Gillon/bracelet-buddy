@@ -12,6 +12,8 @@ import {
   unresolvedResult,
   type BuildSection,
   type ChosenBuild,
+  type OtherSideReason,
+  type Side,
   type SolveResult,
   type SolverInput,
 } from './types';
@@ -164,10 +166,10 @@ function totalizer(sat: Sat, inputs: number[]): number[] {
 }
 
 // Among the builds allowed by `assumed` (which the last solve satisfied): the
-// fewest side changes between one stripe and the next, then 'left' at the
-// earliest stripe that allows it. Returns the assumptions that fix every side,
+// fewest side changes between one stripe and the next, then the preferred side
+// at the earliest stripe that allows it. Returns the assumptions that fix every side,
 // with the model solved for them, or null if the time limit cut it short.
-function chooseSides(m: Model, assumed: number[], deadline: number) {
+function chooseSides(m: Model, assumed: number[], preferred: Side, deadline: number) {
   const { sat, side } = m;
   const read = () => side.map((v) => sat.value(v));
   let sides = read();
@@ -193,22 +195,42 @@ function chooseSides(m: Model, assumed: number[], deadline: number) {
   }
   let fixed = [...assumed, ...limit(low)];
   for (let i = 0; i < side.length; i++) {
-    const left = -side[i];
-    if (sides[i]) {
-      const status = sat.solve([...fixed, left], deadline);
+    const right = preferred === 'right';
+    if (sides[i] !== right) {
+      const status = sat.solve([...fixed, right ? side[i] : -side[i]], deadline);
       if (status === 'unknown') return null;
       if (status === 'sat') sides = read();
     }
-    fixed = [...fixed, sides[i] ? side[i] : left];
+    fixed = [...fixed, sides[i] ? side[i] : -side[i]];
   }
   return { assumed: fixed, changes: low };
+}
+
+// Why each of these stripes is not on the preferred side. `hard` keeps the
+// verdict's paint only; `matched` also keeps the end half-diamonds that the
+// chosen build matches. null if the time limit cut it short.
+function otherSideReasons(m: Model, others: number[], hard: number[], matched: number[], preferred: Side, deadline: number) {
+  const reasons = new Map<number, OtherSideReason>();
+  for (const i of others) {
+    const wanted = preferred === 'right' ? m.side[i] : -m.side[i];
+    const anyBuild = m.sat.solve([...hard, wanted], deadline);
+    if (anyBuild === 'unknown') return null;
+    if (anyBuild === 'unsat') {
+      reasons.set(i, 'required');
+      continue;
+    }
+    const sameEnds = m.sat.solve([...matched, wanted], deadline);
+    if (sameEnds === 'unknown') return null;
+    reasons.set(i, sameEnds === 'unsat' ? 'ends' : 'changes');
+  }
+  return reasons;
 }
 
 // One build. Every verdict cell and stripe is matched, and as many soft
 // half-diamonds as can be added one by one in a fixed order (all of them when
 // some build matches all); then the sides are chosen. null if the time limit cut
 // the choice short.
-async function chooseBuild(lat: Lattice, backend: Backend, deadline: number) {
+async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, deadline: number) {
   const nodes = allNodes(lat);
   const { m, keep } = await switchable(lat, backend, nodes);
   try {
@@ -232,7 +254,7 @@ async function chooseBuild(lat: Lattice, backend: Backend, deadline: number) {
     if (status !== 'sat') return null;
     let sideChanges = 0;
     if (lat.stripes.length) {
-      const sides = chooseSides(m, assumed, deadline);
+      const sides = chooseSides(m, assumed, preferred, deadline);
       if (!sides) return null;
       sideChanges = sides.changes;
       status = m.sat.solve(sides.assumed, deadline);
@@ -268,6 +290,16 @@ async function chooseBuild(lat: Lattice, backend: Backend, deadline: number) {
           .map((i) => nodes[i])
           .filter((n) => !paintEdges(n).some((e) => colorOf(e) === n.color))
           .map((n) => nodeCell(lat, n));
+    // asked last: these solves replace the model that was read above
+    const others = lat.stripes
+      .map((_, i) => i)
+      .filter((i) => (fromRight.get(lat.stripes[i].section) ? 'right' : 'left') !== preferred);
+    const reasons = otherSideReasons(m, others, base, assumed, preferred, deadline);
+    if (!reasons) return null;
+    for (const [i, reason] of reasons) {
+      const part = sections.find((x) => x.section === lat.stripes[i].section);
+      if (part?.type === 'stripe') part.otherSide = reason;
+    }
     return { build, notice: { applies: !allMatch, cells: unmatched }, ...(lat.stripes.length && { sideChanges }) };
   } finally {
     m.sat.dispose();
@@ -294,7 +326,8 @@ export async function analyze(
     out.conflictCells = conflict.cells;
     if (lat.sectioned) out.conflictStripes = conflict.stripes;
   } else if (status === 'sat') {
-    const chosen = await chooseBuild(lat, backend, deadline);
+    const preferred = ('sections' in pattern && pattern.preferredSide) || 'left';
+    const chosen = await chooseBuild(lat, backend, preferred, deadline);
     if (chosen) Object.assign(out, { verdict: 'valid', ...chosen });
   }
   return finish();

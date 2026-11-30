@@ -36,7 +36,13 @@ order: diamond sections (`main`, `gap`, as above) and single stripe rows
   even the top and bottom ones: they only count toward the notice. The two ends
   of the whole bracelet follow the rules of a plain pattern.
 - Among valid builds: painted end half-diamonds first (as below), then the fewest
-  side changes from one stripe to the next, then 'left' at the earliest stripe.
+  side changes from one stripe to the next, then the preferred side at the
+  earliest stripe. `preferredSide` ('left' by default) only breaks ties.
+- A stripe on the other side has `otherSide`: 'required' (no build has it on the
+  preferred side), 'ends' (that would lose a matched end half-diamond) or
+  'changes' (more side changes, or an earlier row would have to move). In a
+  pattern with no diamonds every build can be mirrored, so it is never
+  'required'.
 - `build.sections` lists each section; `conflictStripes` and `sideChanges` are
   set where they apply. `diagram.ts` does not draw sections yet.
 

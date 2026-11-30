@@ -9,11 +9,21 @@ export type PatternInput = Grids & { palette: Cell[] };
 // may not be next to each other.
 export type Section = ({ type: 'diamonds' } & Grids) | { type: 'stripe'; color: Cell };
 export type StripedGrids = { strings: number; sections: Section[] };
-export type StripedInput = StripedGrids & { palette: Cell[] };
+export type StripedInput = StripedGrids & {
+  palette: Cell[];
+  preferredSide?: Side; // for ties between builds; 'left' if not given
+};
 export type SolverInput = PatternInput | StripedInput;
 
 // The side a stripe's leading string starts from (position 0 is 'left').
 export type Side = 'left' | 'right';
+
+// Why a stripe starts on the side that is not preferred.
+// 'required': no build at all has this row on the preferred side.
+// 'ends': one does, but it loses a painted end half-diamond that the chosen
+// build matches. 'changes': neither; it would take more side changes, or move
+// an earlier row off the preferred side.
+export type OtherSideReason = 'required' | 'ends' | 'changes';
 
 // 'unresolved' means unknown (a time limit, or the solver could not start).
 // It never means invalid.
@@ -30,7 +40,15 @@ export type BuildEdge = { r: number; p: number; q: number; color: string };
 export type BuildSection =
   | { type: 'diamonds'; section: number; edges: BuildEdge[] }
   // before and after are the string colors, left to right
-  | { type: 'stripe'; section: number; side: Side; color: string; before: string[]; after: string[] };
+  | {
+      type: 'stripe';
+      section: number;
+      side: Side;
+      color: string;
+      before: string[];
+      after: string[];
+      otherSide?: OtherSideReason; // set only when side is not the preferred one
+    };
 
 export type ChosenBuild = {
   start: string[];

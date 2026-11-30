@@ -6,6 +6,7 @@ import {
   unresolvedResult,
   type Cell,
   type Grids,
+  type Side,
   type SolveResult,
   type StripedGrids,
   type UnresolvedReason,
@@ -27,6 +28,7 @@ export type CheckOptions = {
   timeLimitMs?: number;
   loadLimitMs?: number;
   createWorker?: () => WorkerLike;
+  preferredSide?: Side; // stripe patterns only
 };
 
 // null where there are no web workers (a native build): the answer is then
@@ -87,7 +89,7 @@ export function checkBuildability(
         timer = setTimeout(() => stop('timeout'), timeLimitMs + 100); // starts once loaded
         const pattern =
           'sections' in grids
-            ? { strings: grids.strings, sections: grids.sections, palette }
+            ? { strings: grids.strings, sections: grids.sections, palette, preferredSide: options.preferredSide }
             : { main: grids.main, gap: grids.gap, palette };
         worker?.postMessage({ pattern, timeLimitMs });
       } else if (data.type === 'invalid') best = data.result;

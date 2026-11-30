@@ -76,9 +76,16 @@ function replay(pattern: StripedInput, result: SolveResult): string {
 }
 
 // Every start coloring and every side per row: the fewest side changes and,
-// among those, 'left' as early as possible. null when nothing works.
-function bruteForce(strings: number, rows: string) {
-  let best: { changes: number; sides: string } | null = null;
+// among those, the preferred side as early as possible. `reasons` has a letter
+// per row: '-' preferred side, 'R' required, 'C' to save side changes. null when
+// nothing works.
+function bruteForce(strings: number, rows: string, preferred: 'l' | 'r' = 'l') {
+  let best: { changes: number; sides: string; reasons: string } | null = null;
+  const possible = Array.from({ length: rows.length }, () => new Set<string>());
+  const first = (a: string, b: string) => {
+    const i = [...a].findIndex((s, j) => s !== b[j]);
+    return i >= 0 && a[i] === preferred;
+  };
   for (let sides = 0; sides < 1 << rows.length; sides++) {
     const text = Array.from({ length: rows.length }, (_, i) => ((sides >> (rows.length - 1 - i)) & 1 ? 'r' : 'l')).join('');
     let order = Array.from({ length: strings }, (_, i) => i);
@@ -91,22 +98,31 @@ function bruteForce(strings: number, rows: string) {
       order = text[i] === 'l' ? [...order.slice(1), leader] : [leader, ...order.slice(0, -1)];
     });
     if (!ok) continue; // unneeded strings can take any painted color
+    [...text].forEach((s, i) => possible[i].add(s));
     const changes = [...text].filter((s, i) => i > 0 && s !== text[i - 1]).length;
-    if (!best || changes < best.changes) best = { changes, sides: text }; // 'l' sorts first
+    if (!best || changes < best.changes || (changes === best.changes && first(text, best.sides)))
+      best = { changes, sides: text, reasons: '' };
+  }
+  if (best) {
+    best.reasons = [...best.sides]
+      .map((s, i) => (s === preferred ? '-' : possible[i].has(preferred) ? 'C' : 'R'))
+      .join('');
   }
   return best;
 }
 
 // Any start, any knot choices, any sides: can the sections be tied on 4 strings?
 // End middle half-diamonds are not looked at, nor anything in an end at a seam.
-function bruteMixed(sections: Section[]): boolean {
+// `only` limits one stripe (by section number) to one side.
+function bruteMixed(sections: Section[], only?: { section: number; side: Side }): boolean {
   const go = (i: number, strings: string[]): boolean => {
     if (i === sections.length) return true;
     const section = sections[i];
     if (section.type === 'stripe') {
+      const may = (side: Side) => only?.section !== i || only.side === side;
       return (
-        (strings[0] === section.color && go(i + 1, [...strings.slice(1), strings[0]])) ||
-        (strings[3] === section.color && go(i + 1, [strings[3], ...strings.slice(0, 3)]))
+        (may('left') && strings[0] === section.color && go(i + 1, [...strings.slice(1), strings[0]])) ||
+        (may('right') && strings[3] === section.color && go(i + 1, [strings[3], ...strings.slice(0, 3)]))
       );
     }
     const rows = rawRows(section) as string[][];
@@ -130,6 +146,11 @@ function bruteMixed(sections: Section[]): boolean {
 
 const sidesOf = (result: SolveResult) =>
   (result.build?.sections ?? []).map((x) => (x.type === 'stripe' ? x.side[0] : '')).join('');
+
+const reasonsOf = (result: SolveResult) =>
+  (result.build?.sections ?? [])
+    .map((x) => (x.type !== 'stripe' ? '' : x.otherSide ? { required: 'R', ends: 'E', changes: 'C' }[x.otherSide] : '-'))
+    .join('');
 
 export async function stripeTests(check: Check, run: Run) {
   const valid = async (name: string, pattern: StripedInput) => {
@@ -159,6 +180,8 @@ export async function stripeTests(check: Check, run: Run) {
   let seed = 7;
   const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   let wrong = 0;
+  let wrongRight = 0;
+  const reasonCount = { R: 0, C: 0 };
   let counted = { valid: 0, invalid: 0, turning: 0 };
   for (let t = 0; t < 400; t++) {
     const strings = [2, 4, 6][random(3)];
@@ -169,6 +192,16 @@ export async function stripeTests(check: Check, run: Run) {
     const pattern = striped(strings, stripes(rows));
     const result = await run(pattern);
     const best = bruteForce(strings, rows);
+    const rightBest = bruteForce(strings, rows, 'r');
+    const right = await run({ ...pattern, preferredSide: 'right' });
+    if (rightBest) {
+      if (right.verdict !== 'valid' || replay(pattern, right) || right.sideChanges !== rightBest.changes ||
+        sidesOf(right) !== rightBest.sides || reasonsOf(right) !== rightBest.reasons) wrongRight++;
+    } else if (right.verdict !== 'invalid') wrongRight++;
+    for (const letter of (best?.reasons ?? '') + (rightBest?.reasons ?? '')) {
+      if (letter === 'R' || letter === 'C') reasonCount[letter]++;
+    }
+    if (best && result.verdict === 'valid' && reasonsOf(result) !== best.reasons) wrong++;
     if (best) {
       counted.valid++;
       if (best.changes) counted.turning++;
@@ -179,7 +212,30 @@ export async function stripeTests(check: Check, run: Run) {
     }
   }
   check('stripes: 400 random patterns agree with brute force', wrong === 0, `${wrong} differ`);
+  check('stripes: the same with right preferred', wrongRight === 0, `${wrongRight} differ`);
+  console.log(`stripes other-side rows: ${reasonCount.R} required, ${reasonCount.C} to save side changes`);
   console.log(`stripes brute force: ${counted.valid} valid (${counted.turning} need turns), ${counted.invalid} invalid`);
+
+  // the preferred side only breaks ties
+  const either = striped(12, stripes('BBGG'));
+  const fromRight = await valid('right preferred', { ...either, preferredSide: 'right' });
+  check('stripes: all rows move to the right', sidesOf(fromRight) === 'rrrr' && reasonsOf(fromRight) === '----');
+  const asLeft = await run({ ...either, preferredSide: 'left' });
+  check('stripes: left is the default', JSON.stringify(asLeft.build) === JSON.stringify(bands.build));
+
+  // a row moved off the preferred side to match a painted end: the one R knot
+  // after the stripe is painted so that only a right-hand stripe leaves it there
+  let forEnds = '';
+  const ends = block(2, 1, 'R') as Extract<Section, { type: 'diamonds' }>;
+  for (let mask = 0; mask < 64 && !forEnds; mask++) {
+    const paint = [0, 1, 2, 3, 4, 5].map((b) => ((mask >> b) & 1 ? 'B' : 'R'));
+    ends.gap = [[paint[0], paint[1]], [paint[2], paint[3]], [paint[4], paint[5]]];
+    const result = await run(striped(4, [ends, ...stripes('B')]));
+    if (result.verdict === 'valid' && reasonsOf(result) === 'E') {
+      forEnds = replay(striped(4, [ends, ...stripes('B')]), result) || 'ok';
+    }
+  }
+  check('stripes: a row can change side to match an end', forEnds === 'ok', forEnds || 'no such pattern found');
 
   // diamonds and stripes together
   await valid('between diamond sections', striped(4, [block(2, 2, 'R'), ...stripes('RR'), block(2, 2, 'R')]));
@@ -218,6 +274,8 @@ export async function stripeTests(check: Check, run: Run) {
   };
   let differ = 0;
   let found = 0;
+  let badReason = 0;
+  const seen = { required: 0, ends: 0, changes: 0 };
   for (let t = 0; t < 600; t++) {
     const sections: Section[] = [piece(), ...stripes(random(2) ? 'R' : 'RB'.slice(random(2))), ...(random(2) ? [piece()] : [])];
     const pattern = striped(4, sections);
@@ -225,7 +283,21 @@ export async function stripeTests(check: Check, run: Run) {
     const possible = bruteMixed(sections);
     if (possible) found++;
     if (result.verdict !== (possible ? 'valid' : 'invalid') || (possible && replay(pattern, result))) differ++;
+    // 'required' means no build has that row on the preferred side
+    for (const preferredSide of ['left', 'right'] as const) {
+      const built = preferredSide === 'left' ? result : await run({ ...pattern, preferredSide });
+      for (const part of built.build?.sections ?? []) {
+        if (part.type !== 'stripe') continue;
+        if ((part.side === preferredSide) !== (part.otherSide === undefined)) badReason++;
+        if (part.side === preferredSide) continue;
+        if (part.otherSide) seen[part.otherSide]++;
+        const could = bruteMixed(sections, { section: part.section, side: preferredSide });
+        if ((part.otherSide === 'required') === could) badReason++;
+      }
+    }
   }
+  check('stripes: reasons agree with brute force', badReason === 0 && seen.required > 0, `${badReason} wrong, ${seen.required} required`);
+  console.log(`stripes mixed other-side rows: ${seen.required} required, ${seen.ends} for ends, ${seen.changes} to save side changes`);
   check('stripes: 600 mixed patterns agree with brute force', differ === 0, `${differ} differ`);
   console.log(`stripes mixed brute force: ${found} valid, ${600 - found} invalid`);
 
