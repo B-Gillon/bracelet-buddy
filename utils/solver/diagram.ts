@@ -2,6 +2,7 @@
 import { edgeKey } from '../patternValidity';
 import { knotTypes, type KnotType } from './knots';
 import { cellOf, rawRows } from './lattice';
+import { spareStrings } from './spare';
 import type { Grids, SolveResult } from './types';
 
 export type DiagramData = {
@@ -16,6 +17,8 @@ export type DiagramData = {
   // 'painted' = from the painted cells (old checker only);
   // null      = no build, so nothing is claimed.
   start: 'painted' | { edges: Record<string, string>; colors: string[] } | null;
+  // how many of the start strings can be any color (see spare.ts)
+  spare?: number;
 };
 
 export const NO_BUILD: DiagramData = { edges: {}, knots: {}, invalidKnotKeys: new Set(), start: null };
@@ -51,5 +54,6 @@ export function toDiagramData(grids: Grids, result: SolveResult): DiagramData {
     knots,
     invalidKnotKeys,
     start: result.build ? { edges: startEdges, colors: result.build.start } : null,
+    spare: spareStrings(grids, result).length,
   };
 }

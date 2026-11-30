@@ -2,7 +2,8 @@
 // compares every knot and every row with the painting and the solver.
 import type { DualGrid } from '../../types/pattern';
 import { buildInstructionRows } from '../knotInstructions';
-import { stripedLayout } from '../stripedCells';
+import { buildCells } from '../diamondGrid';
+import { stripedLayout, turnedLayout } from '../stripedCells';
 import { stripedDiagram, stripedRowNumbers } from '../stripedDiagram';
 import { toSolverGrids, toStoredCells } from '../stripeSections';
 import { NO_BUILD, toDiagramData } from './diagram';
@@ -147,4 +148,21 @@ export async function stripedArrowTests(check: Check, run: (input: any) => Promi
   check('stripe layout: a band per stripe', layout.bands.length === 3 && layout.width === 30 + 3 * layout.side);
   check('stripe layout: one add marker per boundary', layout.boundaries.map((b) => b.after).join() === '0,1,2,3');
   check('stripe layout: cut diamonds are halves', layout.cells.filter((c) => c.half).length === 9);
+
+  // vertical view: without stripes the turned diamonds sit where the editor's
+  // vertical grid has the same stored cell (see PatternGridView's resolveCell)
+  const [rows, cols, D] = [2, 3, 10];
+  const upright = new Map(buildCells(cols, rows, D).map((c) => {
+    const r = (c.pass === 'main' ? rows - 1 : rows) - c.gc;
+    return [`${c.pass}:${r}:${c.gr}`, `${c.cx},${c.cy}`];
+  }));
+  const turned = turnedLayout(rows, cols, D, []);
+  check('stripe layout: turned cells match the vertical grid',
+    turned.cells.length === upright.size && turned.cells.every((c) => upright.get(`${c.pass}:${c.gr}:${c.gc}`) === `${c.cx},${c.cy}`));
+  const cut = turnedLayout(rows, cols, D, [1]).cells.filter((c) => c.half);
+  check('stripe layout: turned halves lie on their side of the cut',
+    cut.length > 0 && cut.every((c) => c.points.split(' ').every((p) => {
+      const y = Number(p.split(',')[1]);
+      return c.half === 'left' ? y <= c.cy : y >= c.cy;
+    })));
 }

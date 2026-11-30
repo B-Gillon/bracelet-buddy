@@ -7,6 +7,7 @@ import type { Point, StripedDiagram } from '../utils/stripedDiagram';
 import { geometry, makeStyles, PHONE_WIDTH, TOP_PAD } from './BuildInstructionViewV2';
 import KnotArrow from './KnotArrow';
 import KnotLegend from './KnotLegend';
+import { tapTarget } from '../utils/tapTarget';
 
 // Build Center's diagram for a pattern with stripe rows. Knot rows look like
 // BuildInstructionViewV2's. A stripe row is one numbered row: a bar in the
@@ -24,11 +25,13 @@ export default function StripedInstructionView({
   buildProgress,
   onMarkRowDone,
   onUndoRowDone,
+  hideHeader,
 }: {
   diagram: StripedDiagram;
   buildProgress: BuildProgress;
   onMarkRowDone: (rowIndex: number) => void;
   onUndoRowDone: (rowIndex: number) => void;
+  hideHeader?: boolean; // no tally or legend, beside Practice Tracing
 }) {
   const { theme } = useTheme();
   const s = useMemo(() => makeStyles(theme), [theme]);
@@ -73,7 +76,7 @@ export default function StripedInstructionView({
 
   return (
     <View style={s.outer} onLayout={e => setOuterWidth(e.nativeEvent.layout.width)}>
-      <View style={s.tallyRow}>
+      {!hideHeader && <View style={s.tallyRow}>
         <Text style={s.tallyLabel}>{diagram.strings} strings to start:</Text>
         {[...tally].map(([color, count]) => (
           <View key={color} style={s.tallyChip}>
@@ -81,8 +84,11 @@ export default function StripedInstructionView({
             <Text style={s.tallyCount}>x{count}</Text>
           </View>
         ))}
-      </View>
-      {rows.some(r => r.kind === 'knots') && <KnotLegend />}
+      </View>}
+      {!hideHeader && diagram.spare > 0 && (
+        <Text style={s.spareLine}>{diagram.spare} of these strings can be any color.</Text>
+      )}
+      {!hideHeader && rows.some(r => r.kind === 'knots') && <KnotLegend />}
       <View style={[s.container, isPhone && s.containerPhone]}>
         <View style={[s.marginCol, { height, width: g.marginWidth }]}>
           {rows.map((_, i) => {
@@ -92,7 +98,7 @@ export default function StripedInstructionView({
             return (
               <View key={index} style={[s.marginRow, { top: tops[i], height: g.rowHeight }]}>
                 <Text style={[s.marginRowTxt, isDone && s.marginRowTxtDone]}>Row {index}</Text>
-                <TouchableOpacity
+                <TouchableOpacity {...tapTarget(undefined, undefined, 1.5)}
                   style={[s.doneToggle, isDone && s.doneToggleOn, isDone && !canUndo && s.doneToggleLocked]}
                   disabled={isDone && !canUndo}
                   onPress={() => (isDone ? onUndoRowDone(index) : onMarkRowDone(index))}

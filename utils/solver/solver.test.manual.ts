@@ -10,6 +10,7 @@ import { toDiagramData } from './diagram';
 import { analyze } from './engine';
 import { rawRows, unpaintedCells } from './lattice';
 import { knotTests, stripedArrowTests } from './knots.test.manual';
+import { spareTests } from './spare.test.manual';
 import { stripeTests, tied } from './stripes.test.manual';
 import type { Grids, PatternInput, SolveResult } from './types';
 
@@ -171,6 +172,7 @@ async function main() {
   const saved = ((globalThis as any).SOLVER_GOLDEN?.patterns ?? []).map((p: any) => ({ name: `golden #${p.display_number}`, pattern: p }));
   await knotTests(check, run, [...generated, ...saved]);
   await stripedArrowTests(check, (input) => analyze(input, backend, Date.now() + 20_000));
+  await spareTests(check, (input) => analyze(input, backend, Date.now() + 20_000));
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) (globalThis as any).process.exitCode = 1;
 }

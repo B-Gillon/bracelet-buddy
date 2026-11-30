@@ -10,11 +10,12 @@ export const hasStripes = (grid: DualGrid) => !!grid.stripes?.length;
 const columns = (grid: DualGrid) => grid.main[0]?.length ?? 0;
 
 // A pattern's size as shown under its name: length x width. A pattern that is
-// all stripes has no length in diamonds, so its stripe rows are counted.
+// all stripes has no length in diamonds, and its width in knots is nothing the
+// user can see, so it shows its stripe rows and strings.
 export function sizeLabel(cols: number, rows: number, stripes?: DualGrid['stripes']): string {
   if (cols > 0) return `${cols} x ${rows}`;
   const count = stripes?.length ?? 0;
-  return `${count} stripe${count === 1 ? '' : 's'} x ${rows}`;
+  return `${count} stripe${count === 1 ? '' : 's'}, ${2 * rows} strings`;
 }
 
 // Empty cells plus unpainted stripes. With stripes and no main columns, the

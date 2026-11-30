@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Theme } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
+import { tapTarget } from '../utils/tapTarget';
 
 // The -/+ pair used identically 4x in BuildScreen (top/bottom rows, left/
 // right columns) - only the callbacks, tooltip text, and layout axis differ.
@@ -21,12 +22,18 @@ export default function GridEdgeControls({
   const { theme } = useTheme();
   const s = useMemo(() => makeStyles(theme), [theme]);
 
+  // 28 px buttons 6 apart: 3 px toward each other, the rest outward
+  const reach = (first: boolean) => {
+    const along: [number, number] = first ? [13, 3] : [3, 13];
+    return axis === 'row' ? tapTarget(along, 8) : tapTarget(8, along);
+  };
+
   return (
     <View style={axis === 'row' ? s.rowControls : s.colControls}>
-      <TouchableOpacity style={s.edgeBtn} onPress={onDecrease} {...({ title: decreaseTitle } as any)}>
+      <TouchableOpacity {...reach(true)} style={s.edgeBtn} onPress={onDecrease} {...({ title: decreaseTitle } as any)}>
         <Text style={s.edgeBtnTxt}>-</Text>
       </TouchableOpacity>
-      <TouchableOpacity style={s.edgeBtn} onPress={onIncrease} {...({ title: increaseTitle } as any)}>
+      <TouchableOpacity {...reach(false)} style={s.edgeBtn} onPress={onIncrease} {...({ title: increaseTitle } as any)}>
         <Text style={s.edgeBtnTxt}>+</Text>
       </TouchableOpacity>
     </View>

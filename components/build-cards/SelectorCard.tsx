@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Theme } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { useBuildEditor } from '../../context/BuildEditorContext';
+import { tapTarget } from '../../utils/tapTarget';
 
 // The SELECTOR card from BuildScreen's cardRow: Select Tool lives in the
 // top-right corner (mirrors Color Tool's spot on the Colors card), then
@@ -68,7 +69,7 @@ export default function SelectorCard() {
     <View style={[s.card, toolMode === 'select' && s.cardActive]} {...({ onClick: onSelectTool } as any)}>
       <View style={s.cardHeaderRow}>
         <Text style={s.cardLabel}>SELECTOR</Text>
-        <TouchableOpacity
+        <TouchableOpacity {...tapTarget()}
           style={[s.toolbarBtn, toolMode === 'select' && s.toolbarBtnActive]}
           onPress={onSelectTool}
           {...({ title: 'Click or drag across the diamonds you want to grab - just like coloring.' } as any)}
@@ -85,7 +86,7 @@ export default function SelectorCard() {
 
       <View style={s.sectionToolsRow}>
         {floatingKind ? (
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, 4)}
             style={s.toolbarBtn}
             onPress={() => { onSelectTool(); onCancelFloating(); }}
             {...({ title: 'Drag the copy to where you want it - letting go drops it in place. Cancel backs out instead of placing it.' } as any)}
@@ -94,7 +95,7 @@ export default function SelectorCard() {
           </TouchableOpacity>
         ) : (
           <>
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(4, 4)}
               style={[s.toolbarBtn, selectedCount === 0 && s.toolbarBtnDisabled]}
               onPress={() => { onSelectTool(); onReset(); }}
               disabled={selectedCount === 0}
@@ -103,7 +104,7 @@ export default function SelectorCard() {
               <Text style={[s.toolbarBtnTxt, selectedCount === 0 && s.toolbarBtnDisabledTxt]}>Reset</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(4, 4)}
               style={[s.toolbarBtn, selectedCount === 0 && s.toolbarBtnDisabled]}
               onPress={() => { onSelectTool(); onSelectConnected(); }}
               disabled={selectedCount === 0}
@@ -112,7 +113,7 @@ export default function SelectorCard() {
               <Text style={[s.toolbarBtnTxt, selectedCount === 0 && s.toolbarBtnDisabledTxt]}>Magic Wand</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(4, 4)}
               style={[s.toolbarBtn, selectedCount === 0 && s.toolbarBtnDisabled]}
               onPress={() => { onSelectTool(); onSelectSameColor(); }}
               disabled={selectedCount === 0}
@@ -121,7 +122,7 @@ export default function SelectorCard() {
               <Text style={[s.toolbarBtnTxt, selectedCount === 0 && s.toolbarBtnDisabledTxt]}>Select Same Color</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(4, 4)}
               style={[s.toolbarBtn, selectedCount === 0 && s.toolbarBtnDisabled]}
               onPress={() => { onSelectTool(); onDuplicate(); }}
               disabled={selectedCount === 0}
@@ -130,7 +131,7 @@ export default function SelectorCard() {
               <Text style={[s.toolbarBtnTxt, selectedCount === 0 && s.toolbarBtnDisabledTxt]}>Duplicate</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(4, 4)}
               style={[s.toolbarBtn, selectedCount === 0 && s.toolbarBtnDisabled]}
               onPress={() => { onSelectTool(); onMove(); }}
               disabled={selectedCount === 0}
@@ -139,7 +140,7 @@ export default function SelectorCard() {
               <Text style={[s.toolbarBtnTxt, selectedCount === 0 && s.toolbarBtnDisabledTxt]}>Move</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(4, 4)}
               style={[s.toolbarBtn, selectedCount === 0 && s.toolbarBtnDisabled]}
               onPress={() => { onSelectTool(); onFlipHorizontal(); }}
               disabled={selectedCount === 0}
@@ -148,7 +149,7 @@ export default function SelectorCard() {
               <Text style={[s.toolbarBtnTxt, selectedCount === 0 && s.toolbarBtnDisabledTxt]}>Flip Horizontal</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(4, 4)}
               style={[s.toolbarBtn, selectedCount === 0 && s.toolbarBtnDisabled]}
               onPress={() => { onSelectTool(); onFlipVertical(); }}
               disabled={selectedCount === 0}
@@ -162,12 +163,12 @@ export default function SelectorCard() {
 
       {!floatingKind && (
         <View style={s.recolorRow}>
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget([10, 3], [4, 10], 1.5)}
             style={[s.replaceSwatch, { backgroundColor: recolorColor ?? theme.border }]}
             onPress={() => { onSelectTool(); cycleRecolor(); }}
             {...({ title: 'Click to cycle through your palette colors.' } as any)}
           />
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(3, [4, 10])}
             style={[s.toolbarBtn, !canRecolor && s.toolbarBtnDisabled]}
             onPress={() => { onSelectTool(); if (canRecolor) onRecolorSelection(recolorColor!); }}
             disabled={!canRecolor}

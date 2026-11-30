@@ -5,6 +5,7 @@ import { Theme } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import { KNOT_TYPES, type KnotType } from '../utils/solver/knots';
 import KnotArrow from './KnotArrow';
+import { tapTarget } from '../utils/tapTarget';
 
 const NAMES: Record<KnotType, string> = {
   forward: 'Forward',
@@ -20,7 +21,7 @@ export default function KnotLegend() {
   const [open, setOpen] = useState(false);
   return (
     <View style={s.wrapper}>
-      <TouchableOpacity onPress={() => setOpen(v => !v)} accessibilityRole="button" aria-expanded={open}>
+      <TouchableOpacity {...tapTarget(undefined, [8, 20], 0)} onPress={() => setOpen(v => !v)} accessibilityRole="button" aria-expanded={open}>
         <Text style={s.toggle}>Knot symbols {open ? '▾' : '▸'}</Text>
       </TouchableOpacity>
       {open && (
@@ -42,7 +43,8 @@ export default function KnotLegend() {
 
 function makeStyles(theme: Theme) {
   return StyleSheet.create({
-    wrapper: { alignItems: 'center', gap: 8, marginBottom: 12 },
+    // above what follows it, which the toggle's touch area reaches into
+    wrapper: { alignItems: 'center', gap: 8, marginBottom: 12, zIndex: 1 },
     toggle: { fontSize: 13, fontWeight: '600', color: theme.purple },
     list: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12, paddingHorizontal: 12 },
     item: { flexDirection: 'row', alignItems: 'center', gap: 6, width: 140 },

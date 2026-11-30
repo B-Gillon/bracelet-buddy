@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Theme } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { useBuildEditor } from '../../context/BuildEditorContext';
+import { tapTarget } from '../../utils/tapTarget';
 
 type ReplaceRule = { id: number; fromIdx: number | null; toIdx: number | null };
 
@@ -114,6 +115,9 @@ export default function ColorsCard() {
   const hasDuplicateFrom = [...fromCounts.values()].some(count => count > 1);
   const canApply = validRules.length > 0 && !hasDuplicateFrom;
 
+  // with more rules than one, their rows are only 6 px apart
+  const ruleY: number | [number, number] = rules.length === 1 ? [10, 3] : 3;
+
   function handleApplyAll() {
     onColorTool();
     if (!canApply) return;
@@ -128,14 +132,14 @@ export default function ColorsCard() {
       <View style={s.cardHeaderRow}>
         <Text style={s.cardLabel}>COLORS</Text>
         <View style={s.toolBtnGroup}>
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(3)}
             style={[s.toolbarBtn, toolMode === 'paint' && s.toolbarBtnActive]}
             onPress={onColorTool}
           >
             <Text style={[s.toolbarBtnTxt, toolMode === 'paint' && s.toolbarBtnActiveTxt]}>Color Tool</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(3)}
             style={[s.toolbarBtn, toolMode === 'erase' && s.toolbarBtnActive]}
             onPress={onEraseTool}
             {...({
@@ -164,7 +168,7 @@ export default function ColorsCard() {
               style={{ position: 'absolute', opacity: 0, width: 0, height: 0, pointerEvents: 'none' }}
               onChange={e => onSetPaletteColor(i, e.target.value)}
             />
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget(3, 3, selectedColorIdx === i ? 3 : 1.5)}
               style={[
                 s.circleBtn,
                 {
@@ -202,7 +206,7 @@ export default function ColorsCard() {
             </TouchableOpacity>
           </View>
         ))}
-        <TouchableOpacity style={s.toolbarBtn} onPress={() => { onColorTool(); onOpenColorPicker(); }}>
+        <TouchableOpacity {...tapTarget(undefined, 3)} style={s.toolbarBtn} onPress={() => { onColorTool(); onOpenColorPicker(); }}>
           <Text style={s.toolbarBtnTxt}>Change Colors</Text>
         </TouchableOpacity>
       </View>
@@ -221,18 +225,18 @@ export default function ColorsCard() {
           const to   = rule.toIdx != null ? palette[rule.toIdx] : null;
           return (
             <View key={rule.id} style={s.replaceRow}>
-              <TouchableOpacity
+              <TouchableOpacity {...tapTarget(10, ruleY, 1.5)}
                 style={[s.replaceSwatch, { backgroundColor: from ?? theme.border }]}
                 onPress={() => cycleRuleFrom(rule.id)}
                 {...({ title: 'Click to cycle through your palette colors.' } as any)}
               />
               <Text style={s.replaceLabel}>to</Text>
-              <TouchableOpacity
+              <TouchableOpacity {...tapTarget([10, 3], ruleY, 1.5)}
                 style={[s.replaceSwatch, { backgroundColor: to ?? theme.border }]}
                 onPress={() => cycleRuleTo(rule.id)}
                 {...({ title: 'Click to cycle through your palette colors.' } as any)}
               />
-              <TouchableOpacity
+              <TouchableOpacity {...tapTarget([3, 19], ruleY)}
                 style={s.removeRuleBtn}
                 onPress={() => removeRule(rule.id)}
                 {...({ title: 'Remove this rule.' } as any)}
@@ -248,7 +252,7 @@ export default function ColorsCard() {
         )}
 
         <View style={s.replaceActionsRow}>
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, [3, 5])}
             style={s.toolbarBtn}
             onPress={addRule}
             {...({ title: 'Add another color-change rule.' } as any)}
@@ -256,7 +260,7 @@ export default function ColorsCard() {
             <Text style={s.toolbarBtnTxt}>+ Add Rule</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, [3, 5])}
             style={[s.toolbarBtn, !canApply && s.toolbarBtnDisabled]}
             onPress={handleApplyAll}
             disabled={!canApply}

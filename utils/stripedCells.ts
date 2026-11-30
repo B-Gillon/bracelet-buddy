@@ -66,3 +66,14 @@ export function stripedLayout(mainRows: number, mainCols: number, D: number, aft
   });
   return { cells, bands, boundaries, width: x, height, squares: 2 * mainRows - 1, side };
 }
+
+// The same drawing turned a quarter turn clockwise, so length runs from top to
+// bottom (the editor's vertical view). `bands`, `boundaries`, `width` and a
+// cell's `half` still measure along the length, which is now down the screen.
+export function turnedLayout(mainRows: number, mainCols: number, D: number, after: number[]) {
+  const flat = stripedLayout(mainRows, mainCols, D, after);
+  const turn = (points: string) =>
+    points.split(' ').map(p => { const [x, y] = p.split(',').map(Number); return `${flat.height - y},${x}`; }).join(' ');
+  const cells = flat.cells.map(c => ({ ...c, cx: flat.height - c.cy, cy: c.cx, points: turn(c.points) }));
+  return { ...flat, cells };
+}

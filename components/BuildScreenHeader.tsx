@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Theme } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import ModeIndicator from './build-cards/ModeIndicator';
+import { tapTarget } from '../utils/tapTarget';
 
 // Raw web CSS (not an RN StyleSheet), computed from the theme like
 // SettingsScreen/HomeScreen's makeInputStyle - so it isn't part of the
@@ -94,7 +95,7 @@ export default function BuildScreenHeader({
             <Text style={s.nameTakenTxt}>Name already used</Text>
           )}
 
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, 4)}
             style={[s.toolbarBtn, s.orientationBtn]}
             onPress={onToggleOrientation}
           >
@@ -103,7 +104,7 @@ export default function BuildScreenHeader({
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, 4)}
             style={s.toolbarBtn}
             onPress={onFitToWindow}
           >
@@ -111,15 +112,15 @@ export default function BuildScreenHeader({
           </TouchableOpacity>
 
           <View style={s.zoomRow}>
-            <TouchableOpacity
-              style={[s.zoomBtn, atMinZoom && s.zoomBtnDisabled]}
+            <TouchableOpacity {...tapTarget([5, 6], 4, 0)}
+              style={[s.zoomBtn, s.zoomBtnFirst, atMinZoom && s.zoomBtnDisabled]}
               onPress={onStepZoomDown}
             >
               <Text style={s.zoomBtnTxt}>-</Text>
             </TouchableOpacity>
             <Text style={s.zoomLabel}>{Math.round(zoom * 100)}%</Text>
-            <TouchableOpacity
-              style={[s.zoomBtn, atMaxZoom && s.zoomBtnDisabled]}
+            <TouchableOpacity {...tapTarget([6, 5], 4, 0)}
+              style={[s.zoomBtn, s.zoomBtnLast, atMaxZoom && s.zoomBtnDisabled]}
               onPress={onStepZoomUp}
             >
               <Text style={s.zoomBtnTxt}>+</Text>
@@ -130,7 +131,7 @@ export default function BuildScreenHeader({
         </View>
 
         <View style={s.headerRightGroup}>
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, 4)}
             style={[s.toolbarBtn, s.checkPatternBtn, isCheckingPattern && s.toolbarBtnDisabled]}
             onPress={onCheckPattern}
             disabled={isCheckingPattern}
@@ -138,27 +139,27 @@ export default function BuildScreenHeader({
             <Text style={s.checkPatternBtnTxt}>{isCheckingPattern ? 'Checking...' : 'Check Pattern'}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={s.toolbarBtn} onPress={onStartOver}>
+          <TouchableOpacity {...tapTarget(4, 4)} style={s.toolbarBtn} onPress={onStartOver}>
             <Text style={s.toolbarBtnTxt}>Start Over</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={s.toolbarBtn} onPress={onUndo}>
+          <TouchableOpacity {...tapTarget(4, 4)} style={s.toolbarBtn} onPress={onUndo}>
             <Text style={s.toolbarBtnTxt}>Undo</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={s.toolbarBtn} onPress={onRedo}>
+          <TouchableOpacity {...tapTarget(4, 4)} style={s.toolbarBtn} onPress={onRedo}>
             <Text style={s.toolbarBtnTxt}>Redo</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={s.toolbarBtn} onPress={onClear}>
+          <TouchableOpacity {...tapTarget(4, 4)} style={s.toolbarBtn} onPress={onClear}>
             <Text style={s.toolbarBtnTxt}>Clear</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={s.toolbarBtn} onPress={onSaveAsNew}>
+          <TouchableOpacity {...tapTarget(4, 4)} style={s.toolbarBtn} onPress={onSaveAsNew}>
             <Text style={s.toolbarBtnTxt}>Save As New</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, 4)}
             style={[s.toolbarBtn, s.saveBtn, saveDisabled && s.toolbarBtnDisabled]}
             onPress={onSave}
             disabled={saveDisabled}
@@ -166,7 +167,7 @@ export default function BuildScreenHeader({
             <Text style={s.saveBtnTxt}>{isSavingCloud ? 'Saving...' : 'Save'}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(4, 4)}
             style={[s.toolbarBtn, isDeleting && s.toolbarBtnDisabled]}
             onPress={onDeleteRequest}
             disabled={isDeleting}
@@ -194,8 +195,10 @@ function makeStyles(theme: Theme) {
     saveBtnTxt:         { fontSize: 12, fontWeight: '700', color: theme.textOnPurple },
     checkPatternBtn:    { backgroundColor: theme.surfaceMutedAlt },
     checkPatternBtnTxt: { fontSize: 12, fontWeight: '700', color: theme.textMuted },
-    zoomRow:            { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.border, borderRadius: 8, overflow: 'hidden' },
+    zoomRow:            { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: theme.border, borderRadius: 8 }, // not clipped: the buttons' touch areas reach past it
     zoomBtn:            { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surfaceMutedAlt },
+    zoomBtnFirst:       { borderTopLeftRadius: 7, borderBottomLeftRadius: 7 },
+    zoomBtnLast:        { borderTopRightRadius: 7, borderBottomRightRadius: 7 },
     zoomBtnDisabled:    { opacity: 0.35 },
     zoomBtnTxt:         { fontSize: 18, color: theme.textMuted },
     zoomLabel:          { width: 48, textAlign: 'center', fontSize: 12, fontWeight: '600', color: theme.textMuted },

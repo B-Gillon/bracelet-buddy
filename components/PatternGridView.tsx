@@ -2,11 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import Svg, { Rect, Polygon } from 'react-native-svg';
 import { DualGrid } from '../types/pattern';
-import { stripedLayout, StripedCell } from '../utils/stripedCells';
+import { stripedLayout, turnedLayout, StripedCell } from '../utils/stripedCells';
 import { CellInfo, buildCells } from '../utils/diamondGrid';
 import { useTheme } from '../context/ThemeContext';
 
 const AnimatedPolygon = Animated.createAnimatedComponent(Polygon);
+const TOUCH = 44; // the smallest comfortable touch target
 
 // A diamond that's part of the current selection (before Duplicate/Move is
 // clicked) or part of a floating Duplicate/Move copy (after).
@@ -63,9 +64,10 @@ export default function PatternGridView({
   // never accidentally match a color the pattern actually uses.
   invalidCells?:      Set<string> | null;
   invalidBorderColor?: string | null;
-  // Stripe rows (dualGrid.stripes) are drawn with length running left to right
-  // only. 'add' shows a + under each column boundary, 'remove' outlines each
-  // stripe. Pressing a stripe reports its index.
+  // Stripe rows (dualGrid.stripes) are drawn across the length. 'add' shows a +
+  // at each column boundary (below the drawing, or left of it in vertical
+  // orientation), 'remove' outlines each stripe. Pressing a stripe reports its
+  // index.
   stripeMode?:     'add' | 'remove' | null;
   onAddStripe?:    (after: number) => void;
   onStripePress?:  (index: number) => void;
@@ -101,11 +103,12 @@ export default function PatternGridView({
   const displayMainRows = orientation === 'horizontal' ? mainRows : mainCols;
   const displayMainCols = orientation === 'horizontal' ? mainCols : mainRows;
 
-  const striped = orientation === 'horizontal' && (!!dualGrid.stripes?.length || stripeMode === 'add')
-    ? stripedLayout(mainRows, mainCols, D, (dualGrid.stripes ?? []).map(s => s.after))
+  const turned = orientation === 'vertical';
+  const striped = !!dualGrid.stripes?.length || stripeMode === 'add'
+    ? (turned ? turnedLayout : stripedLayout)(mainRows, mainCols, D, (dualGrid.stripes ?? []).map(s => s.after))
     : null;
-  const svgWidth  = striped ? striped.width : displayMainCols * D;
-  const svgHeight = displayMainRows * D;
+  const svgWidth  = !striped ? displayMainCols * D : turned ? striped.height : striped.width;
+  const svgHeight = !striped ? displayMainRows * D : turned ? striped.width : striped.height;
 
   const cells: (CellInfo & Partial<StripedCell>)[] =
     striped ? striped.cells : buildCells(displayMainRows, displayMainCols, D);
@@ -122,7 +125,8 @@ export default function PatternGridView({
   const [boxDrag, setBoxDrag] = useState<{ anchor: CellInfo; current: CellInfo } | null>(null);
 
   function resolveCell(cell: CellInfo): { r: number; c: number } {
-    if (orientation === 'horizontal') {
+    // a striped drawing keeps its logical coordinates when turned
+    if (orientation === 'horizontal' || striped) {
       return { r: cell.gr, c: cell.gc };
     } else {
       if (cell.pass === 'main') {
@@ -163,8 +167,9 @@ export default function PatternGridView({
 
     for (const cell of cells) {
       // only the drawn half of a diamond cut by a stripe can be hit
-      if (cell.half === 'left' && rawX > cell.cx) continue;
-      if (cell.half === 'right' && rawX < cell.cx) continue;
+      const past = turned ? rawY - cell.cy : rawX - cell.cx;
+      if (cell.half === 'left' && past > 0) continue;
+      if (cell.half === 'right' && past < 0) continue;
       const dist = Math.abs(rawX - cell.cx) + Math.abs(rawY - cell.cy);
       if (dist < bestDist) {
         bestDist = dist;
@@ -199,9 +204,8 @@ export default function PatternGridView({
     // exactly what causes clicks to land on the wrong row.
     containerRef.current?.measureInWindow((x, y) => {
       offsetRef.current = toPageOffset(x, y);
-      const band = striped?.bands.find(
-        b => pageX - offsetRef.current.x >= b.x && pageX - offsetRef.current.x < b.x + b.width
-      );
+      const along = turned ? pageY - offsetRef.current.y : pageX - offsetRef.current.x;
+      const band = striped?.bands.find(b => along >= b.x && along < b.x + b.width);
       if (band) {
         onStripePress?.(band.index);
         return;
@@ -268,12 +272,22 @@ export default function PatternGridView({
     ? boxBounds(boxDrag.anchor, boxDrag.current)
     : null;
 
-  // the markers sit below the drawing, outside the area that takes paint presses
+  // The markers sit outside the area that takes paint presses. Each has a touch
+  // area up to TOUCH wide that stops half way to its neighbors, so none overlap.
   const marker = Math.min(26, Math.max(18, D - 4));
   const markers = !striped || !stripeMode ? [] : stripeMode === 'add'
     ? striped.boundaries.map(b => ({ key: 'add-' + b.after, x: b.x, label: '+', press: () => onAddStripe?.(b.after) }))
     : striped.bands.map(b => ({ key: 'remove-' + b.index, x: b.x + b.width / 2, label: '✕', press: () => onStripePress?.(b.index) }));
-  const markerWidth = stripeMode === 'remove' && striped ? Math.min(marker, Math.max(14, striped.side)) : marker;
+  // stacked stripes can be closer together than a marker is wide
+  const markerSize = stripeMode === 'remove' && striped ? Math.min(marker, striped.side) : marker;
+  const length = striped?.width ?? 0;
+  const centers = markers.map(m => Math.max(markerSize / 2, Math.min(length - markerSize / 2, m.x)));
+  const placed = markers.map((m, i) => {
+    const at = centers[i];
+    const from = Math.max(0, at - TOUCH / 2, i > 0 ? (centers[i - 1] + at) / 2 : 0);
+    const to = Math.min(length, at + TOUCH / 2, i < centers.length - 1 ? (centers[i + 1] + at) / 2 : length);
+    return { ...m, from, size: to - from, offset: at - markerSize / 2 - from };
+  });
 
   const drawing = (
     <View
@@ -314,15 +328,19 @@ export default function PatternGridView({
               {Array.from({ length: striped.squares }, (_, n) => (
                 <Rect
                   key={n}
-                  x={band.x} y={n * striped.side}
-                  width={band.width} height={striped.side}
+                  x={turned ? n * striped.side : band.x} y={turned ? band.x : n * striped.side}
+                  width={turned ? striped.side : band.width} height={turned ? band.width : striped.side}
                   fill={color ?? theme.gridEmptyFill}
                   stroke={theme.gridStroke}
                   strokeWidth={0.75}
                 />
               ))}
               {stripeMode === 'remove' && (
-                <Rect x={band.x} y={0} width={band.width} height={svgHeight} fill="none" stroke={theme.danger} strokeWidth={2} />
+                <Rect
+                  x={turned ? 0 : band.x} y={turned ? band.x : 0}
+                  width={turned ? svgWidth : band.width} height={turned ? band.width : svgHeight}
+                  fill="none" stroke={theme.danger} strokeWidth={2}
+                />
               )}
             </React.Fragment>
           );
@@ -439,29 +457,47 @@ export default function PatternGridView({
   );
 
   if (!markers.length) return drawing;
+  // In vertical orientation every pixel of the column comes out of the visible
+  // drawing, so it is only as wide as the marker and its gap.
+  const column = marker + 8;
+  const strip = placed.map(m => (
+    <TouchableOpacity
+      key={m.key}
+      onPress={m.press}
+      accessibilityRole="button"
+      accessibilityLabel={stripeMode === 'add' ? 'Add stripe here' : 'Remove this stripe'}
+      style={turned
+        ? { position: 'absolute', left: 0, top: m.from, width: column, height: m.size }
+        : { position: 'absolute', left: m.from, top: 0, width: m.size, height: TOUCH }}
+    >
+      <View
+        style={{
+          position: 'absolute',
+          left: turned ? column - markerSize - 8 : m.offset,
+          top: turned ? m.offset : 6,
+          width: markerSize, height: markerSize, borderRadius: markerSize / 2,
+          alignItems: 'center', justifyContent: 'center',
+          backgroundColor: stripeMode === 'add' ? theme.purple : theme.danger,
+        }}
+      >
+        <Text style={{ color: theme.textOnPurple, fontSize: markerSize * 0.6, fontWeight: '700', lineHeight: markerSize }}>
+          {m.label}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  ));
+  if (turned) {
+    return (
+      <View style={{ flexDirection: 'row' }}>
+        <View style={{ width: column, height: svgHeight }}>{strip}</View>
+        {drawing}
+      </View>
+    );
+  }
   return (
     <View style={{ width: svgWidth }}>
       {drawing}
-      <View style={{ height: marker + 8, width: svgWidth }}>
-        {markers.map(m => (
-          <TouchableOpacity
-            key={m.key}
-            onPress={m.press}
-            accessibilityRole="button"
-            accessibilityLabel={stripeMode === 'add' ? 'Add stripe here' : 'Remove this stripe'}
-            style={{
-              position: 'absolute', left: Math.max(0, Math.min(svgWidth - markerWidth, m.x - markerWidth / 2)), top: 6,
-              width: markerWidth, height: markerWidth, borderRadius: markerWidth / 2,
-              alignItems: 'center', justifyContent: 'center',
-              backgroundColor: stripeMode === 'add' ? theme.purple : theme.danger,
-            }}
-          >
-            <Text style={{ color: theme.textOnPurple, fontSize: markerWidth * 0.6, fontWeight: '700', lineHeight: markerWidth }}>
-              {m.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <View style={{ height: TOUCH, width: svgWidth }}>{strip}</View>
     </View>
   );
 }

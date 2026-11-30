@@ -6,6 +6,7 @@ import type { DualGrid } from '../types/pattern';
 import { instructionRowIndexForCell } from './knotInstructions';
 import { knotTypes, type KnotType } from './solver/knots';
 import { rawRows } from './solver/lattice';
+import { spareStrings } from './solver/spare';
 import type { BuildEdge, Grids, Side, SolveResult } from './solver/types';
 import { stripeMessages, toSolverGrids } from './stripeSections';
 
@@ -22,6 +23,7 @@ export type StripedDiagram = {
   lines: Line[];
   dots: { x: number; color: string }[]; // the starting strip
   start: string[];
+  spare: number; // how many of the start strings can be any color
 };
 
 const slotX = (k: number) => (k + 0.5) / 2;
@@ -95,7 +97,7 @@ export function stripedDiagram(grid: DualGrid, result: SolveResult): StripedDiag
         line(at(e.r, e.p), { x: slotX(k), row: rows.length, at: 'top' }, e.color));
     }
   });
-  return { strings: grids.strings, rows, lines, dots, start: build.start };
+  return { strings: grids.strings, rows, lines, dots, start: build.start, spare: spareStrings(grids, result).length };
 }
 
 // Rows are numbered from 1 in tying order. This gives the number for a cell of

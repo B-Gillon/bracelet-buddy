@@ -16,6 +16,7 @@ import PatternThumbnail from '../components/PatternThumbnail';
 import BuildInstructionView from '../components/BuildInstructionViewV2';
 import TraceableInstructionView from '../components/TraceableInstructionView';
 import StripedInstructionView from '../components/StripedInstructionView';
+import StripedTraceView from '../components/StripedTraceView';
 import KnotLegend from '../components/KnotLegend';
 import { stripedDiagram } from '../utils/stripedDiagram';
 import { NO_BUILD, toDiagramData } from '../utils/solver/diagram';
@@ -26,6 +27,7 @@ import { useProfile } from '../context/ProfileContext';
 // TEMPORARY comparison switch (?solver=old) - remove after testing is approved.
 import { USE_OLD_SOLVER, runOldCheck } from '../utils/oldSolverSwitch.TEMPORARY';
 import { storageGet, storageSet, STORAGE_KEYS } from '../utils/storage';
+import { tapTarget } from '../utils/tapTarget';
 
 // Picker-mode card grid uses the same diamond-math-derived sizing as My
 // Designs, so cards in both places stay visually consistent.
@@ -77,8 +79,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   return false;
 }
 
-// Added to the messages below for patterns that have Practice Tracing, which
-// those with stripe rows don't.
+// Added to the messages below for patterns without stripe rows.
 const TRACE_OFFER = ' You can practice tracing it below.';
 // What to say when a pattern couldn't be checked, by why it couldn't.
 const UNRESOLVED_MESSAGES: Record<UnresolvedReason, { title: string; text: string }> = {
@@ -250,6 +251,8 @@ export default function BuildCenterScreen({
   const [showTracePuzzle, setShowTracePuzzle] = useState(false);
   const [traceGuesses, setTraceGuesses] = useState<Record<string, string>>({});
   const [traceCopied, setTraceCopied] = useState(false);
+  // The goal is working out the strings, so the arrows start hidden.
+  const [showArrows, setShowArrows] = useState(false);
 
   async function handleCopyTraceGuesses() {
     const ok = await copyTextToClipboard(JSON.stringify(traceGuesses));
@@ -275,6 +278,7 @@ export default function BuildCenterScreen({
   }
 
   useEffect(() => {
+    setShowArrows(false);
     if (!target?.clientId) return;
     let cancelled = false;
     (async () => {
@@ -307,7 +311,9 @@ export default function BuildCenterScreen({
     } else if (result?.build) {
       colors = result.build.start;
     } else {
-      const painted = new Set([...detailGrid.main.flat(), ...detailGrid.gap.flat()]);
+      const painted = new Set([
+        ...detailGrid.main.flat(), ...detailGrid.gap.flat(), ...(detailGrid.stripes ?? []).map(s => s.color),
+      ]);
       colors = [...detailConfig.palette.filter(c => painted.has(c)), ...painted];
     }
     return Array.from(new Set(colors.filter((c): c is string => c != null)));
@@ -400,11 +406,11 @@ export default function BuildCenterScreen({
     return (
       <ScrollView contentContainerStyle={[s.container, showTracePuzzle && s.containerWide, isPhone && s.containerPhone]}>
         <View style={s.topRow}>
-          <TouchableOpacity onPress={handleChoosePattern}>
+          <TouchableOpacity {...tapTarget()} onPress={handleChoosePattern}>
             <Text style={s.backLink}>← Choose a Different Pattern</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget()}
             style={[s.saveBtn, !hasUnsavedChanges && s.saveBtnDisabled]}
             disabled={!hasUnsavedChanges}
             onPress={saveNow}
@@ -461,7 +467,7 @@ export default function BuildCenterScreen({
                     ? 'This pattern still has 1 unpainted cell. Paint it, then open it here.'
                     : `This pattern still has ${unpainted} unpainted cells. Paint all of them, including the half-diamonds around the edges, then open it here.`}
                 </Text>
-                <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
+                <TouchableOpacity {...tapTarget(undefined, 5)} style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
                   <Text style={s.blockedBtnTxt}>Back to Design Center</Text>
                 </TouchableOpacity>
               </View>
@@ -469,10 +475,10 @@ export default function BuildCenterScreen({
               <View style={s.blockedWrapper}>
                 <Text style={s.blockedTitle}>This Pattern Changed</Text>
                 <Text style={s.blockedText}>Restart the build? Marked rows will be cleared.</Text>
-                <TouchableOpacity style={s.blockedBtn} onPress={restart}>
+                <TouchableOpacity {...tapTarget(undefined, 5)} style={s.blockedBtn} onPress={restart}>
                   <Text style={s.blockedBtnTxt}>Restart Build</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={s.tracePuzzleToggle} onPress={keep}>
+                <TouchableOpacity {...tapTarget(undefined, 5)} style={s.tracePuzzleToggle} onPress={keep}>
                   <Text style={s.tracePuzzleToggleTxt}>Keep Current Build</Text>
                 </TouchableOpacity>
               </View>
@@ -511,7 +517,7 @@ export default function BuildCenterScreen({
                       fixed in Design Center first. You can still practice tracing it by hand below,
                       though - that doesn't require it to be fully valid.
                     </Text>
-                    <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
+                    <TouchableOpacity {...tapTarget(undefined, 5)} style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
                       <Text style={s.blockedBtnTxt}>Fix in Design Center</Text>
                     </TouchableOpacity>
                   </View>
@@ -525,7 +531,7 @@ export default function BuildCenterScreen({
                             ? 'No build can match the highlighted cell. Change it, then open it here again. There may be other conflicts.'
                             : `No build can match all ${result.conflictCells.length} highlighted cells at once. Change at least one of them, then open it here again. There may be other conflicts.`}
                         </Text>
-                        <TouchableOpacity style={s.blockedBtn} onPress={handleShowConflict}>
+                        <TouchableOpacity {...tapTarget(undefined, 5)} style={s.blockedBtn} onPress={handleShowConflict}>
                           <Text style={s.blockedBtnTxt}>Show Me in Design Center</Text>
                         </TouchableOpacity>
                       </>
@@ -536,7 +542,7 @@ export default function BuildCenterScreen({
                             ? "We couldn't find a way to tie this pattern. Conflicts can't be highlighted yet for patterns with stripes."
                             : "We couldn't find a way to tie this pattern, and couldn't pin down which cells are responsible in time."}
                         </Text>
-                        <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
+                        <TouchableOpacity {...tapTarget(undefined, 5)} style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
                           <Text style={s.blockedBtnTxt}>Back to Design Center</Text>
                         </TouchableOpacity>
                       </>
@@ -589,8 +595,8 @@ export default function BuildCenterScreen({
                 pattern is blocked above (that's the whole point: working
                 through a pattern that's currently too hard to build, by
                 hand, side by side with the real computed answer). */}
-            {unpainted === 0 && !striped && !changed && (
-              <TouchableOpacity
+            {unpainted === 0 && !changed && (
+              <TouchableOpacity {...tapTarget()}
                 style={s.tracePuzzleToggle}
                 onPress={() => setShowTracePuzzle(v => !v)}
               >
@@ -600,7 +606,7 @@ export default function BuildCenterScreen({
               </TouchableOpacity>
             )}
 
-            {showTracePuzzle && unpainted === 0 && !striped && !changed && (
+            {showTracePuzzle && unpainted === 0 && !changed && (
               <>
                 <View style={s.tracePuzzleSharedHeader}>
                   <Text style={s.splitPaneLabel}>
@@ -614,29 +620,43 @@ export default function BuildCenterScreen({
                     ))}
                   </View>
                 </View>
-                {Object.keys(diagram.knots ?? {}).length > 0 && <KnotLegend />}
+                {(stripedRows || Object.keys(diagram.knots ?? {}).length > 0) && (
+                  <TouchableOpacity
+                    style={[s.arrowsToggle, showArrows && s.arrowsToggleOn]}
+                    onPress={() => setShowArrows(v => !v)}
+                    accessibilityRole="button"
+                    aria-pressed={showArrows}
+                    {...tapTarget()}
+                  >
+                    <Text style={[s.tracePuzzleToggleTxt, showArrows && s.arrowsToggleTxtOn]}>Show arrows</Text>
+                  </TouchableOpacity>
+                )}
+                {showArrows && (stripedRows
+                  ? stripedRows.rows.some(r => r.kind === 'knots')
+                  : Object.keys(diagram.knots ?? {}).length > 0) && <KnotLegend />}
                 <View style={[s.splitView, stackPanels && s.splitViewStacked]}>
                   <View style={s.splitPane}>
-                    <Text style={s.splitPaneLabel}>Your guesses (tap a line to color it)</Text>
-                    {stackPanels ? (
+                    <Text style={s.splitPaneLabel}>
+                      {striped
+                        ? 'Your guesses: tap a line to color it. On a stripe row, tap the end you think leads.'
+                        : 'Your guesses (tap a line to color it)'}
+                    </Text>
+                    {striped ? (
+                      <StripedTraceView
+                        grid={shownGrid!}
+                        guesses={traceGuesses}
+                        onSetGuess={handleSetTraceGuess}
+                        palette={tracePalette}
+                        reveal={showArrows ? stripedRows : null}
+                      />
+                    ) : (
                       <TraceableInstructionView
                         dualGrid={shownGrid!}
                         guesses={traceGuesses}
                         onSetGuess={handleSetTraceGuess}
                         palette={tracePalette}
-                        knots={diagram.knots}
-                        fitWidth={windowWidth - 80}
+                        knots={showArrows ? diagram.knots : undefined}
                       />
-                    ) : (
-                      <ScrollView horizontal>
-                        <TraceableInstructionView
-                          dualGrid={shownGrid!}
-                          guesses={traceGuesses}
-                          onSetGuess={handleSetTraceGuess}
-                          palette={tracePalette}
-                          knots={diagram.knots}
-                        />
-                      </ScrollView>
                     )}
                   </View>
                   {/* The real computed answer is desktop-only - on a phone-
@@ -648,6 +668,16 @@ export default function BuildCenterScreen({
                       <Text style={s.splitPaneLabel}>The real computed answer</Text>
                       {status === 'checking' ? (
                         <Text style={s.subtitle}>Loading your pattern...</Text>
+                      ) : striped ? (
+                        stripedRows && (
+                          <StripedInstructionView
+                            diagram={stripedRows}
+                            buildProgress={[]}
+                            onMarkRowDone={() => {}}
+                            onUndoRowDone={() => {}}
+                            hideHeader
+                          />
+                        )
                       ) : (
                         <ScrollView horizontal>
                           <BuildInstructionView
@@ -668,13 +698,13 @@ export default function BuildCenterScreen({
               </>
             )}
 
-            {showTracePuzzle && unpainted === 0 && !striped && !changed && Object.keys(traceGuesses).length > 0 && (
+            {showTracePuzzle && unpainted === 0 && !changed && Object.keys(traceGuesses).length > 0 && (
               <View style={s.exportWrapper}>
                 <View style={s.exportHeaderRow}>
                   <Text style={s.exportLabel}>
                     Paste this to share what you traced (for review, not needed to keep working)
                   </Text>
-                  <TouchableOpacity style={s.copyBtn} onPress={handleCopyTraceGuesses}>
+                  <TouchableOpacity {...tapTarget()} style={s.copyBtn} onPress={handleCopyTraceGuesses}>
                     <Text style={s.copyBtnTxt}>{traceCopied ? 'Copied!' : 'Copy'}</Text>
                   </TouchableOpacity>
                 </View>
@@ -842,6 +872,12 @@ function makeStyles(theme: Theme) {
       borderColor: theme.border,
     },
     tracePuzzleToggleTxt: { fontSize: 13, fontWeight: '700', color: theme.text },
+    arrowsToggle: {
+      alignSelf: 'center', marginBottom: 12, paddingVertical: 8, paddingHorizontal: 16, borderRadius: 8,
+      borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surfaceMuted,
+    },
+    arrowsToggleOn: { borderColor: theme.purple, backgroundColor: theme.purpleTint },
+    arrowsToggleTxtOn: { color: theme.purple },
 
     splitView: { flexDirection: 'row', gap: 16, width: '100%' },
     splitViewStacked: { flexDirection: 'column', gap: 24 },

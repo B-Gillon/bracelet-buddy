@@ -42,6 +42,7 @@ import ColorsCard from '../components/build-cards/ColorsCard';
 import SelectorCard from '../components/build-cards/SelectorCard';
 import PatternToolCard from '../components/build-cards/PatternToolCard';
 import BehaviorControlsCard from '../components/build-cards/BehaviorControlsCard';
+import { tapTarget } from '../utils/tapTarget';
 
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -925,7 +926,7 @@ export default function BuildScreen({
       <View style={s.sidebarHeaderRow}>
         <Text style={s.groupLabel}>DESIGN CONTROLS</Text>
         {!stackSidebar && (
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget()}
             style={s.sidebarCollapseBtn}
             onPress={() => setSidebarCollapsed(true)}
             {...({ title: 'Hide these controls to see more of your bracelet.' } as any)}
@@ -937,7 +938,7 @@ export default function BuildScreen({
 
       <View style={s.colorsRow}>
         {palette.slice(0, config.colorCount).map((c, i) => (
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(3, 3, selectedColorIdx === i ? 3 : 1.5)}
             key={i}
             style={[
               s.circleBtn,
@@ -950,12 +951,12 @@ export default function BuildScreen({
             onPress={() => { if (c) setSelectedColorIdx(i); }}
           />
         ))}
-        <TouchableOpacity style={s.changeColorsBtn} onPress={() => setShowColorPicker(true)}>
+        <TouchableOpacity {...tapTarget(undefined, 3)} style={s.changeColorsBtn} onPress={() => setShowColorPicker(true)}>
           <Text style={s.changeColorsBtnTxt}>Change Colors</Text>
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
+      <TouchableOpacity {...tapTarget()}
         style={[s.toolbarBtn, s.selectorStandaloneBtn, toolMode === 'paint' && s.toolbarBtnActive]}
         onPress={selectColorTool}
       >
@@ -963,13 +964,13 @@ export default function BuildScreen({
       </TouchableOpacity>
 
       <View style={s.tabBar}>
-        <TouchableOpacity
+        <TouchableOpacity {...tapTarget(3, 4)}
           style={[s.tabBtn, activeTab === 'selector' && s.tabBtnActive]}
           onPress={() => setActiveTab(t => (t === 'selector' ? null : 'selector'))}
         >
           <Text style={[s.tabBtnTxt, activeTab === 'selector' && s.tabBtnActiveTxt]}>Selector</Text>
         </TouchableOpacity>
-        <TouchableOpacity
+        <TouchableOpacity {...tapTarget(3, 4)}
           style={[s.tabBtn, activeTab === 'pattern-tool' && s.tabBtnActive]}
           onPress={() => setActiveTab(t => (t === 'pattern-tool' ? null : 'pattern-tool'))}
         >
@@ -982,7 +983,7 @@ export default function BuildScreen({
           {activeTab === 'selector' && (
             <View style={s.sectionToolsRow}>
               {floatingOp ? (
-                <TouchableOpacity
+                <TouchableOpacity {...tapTarget(4, 4)}
                   style={s.toolbarBtn}
                   onPress={handleCancelFloating}
                   {...({ title: 'Drag the copy to where you want it - letting go drops it in place. Cancel backs out instead of placing it.' } as any)}
@@ -991,7 +992,7 @@ export default function BuildScreen({
                 </TouchableOpacity>
               ) : (
                 <>
-                  <TouchableOpacity
+                  <TouchableOpacity {...tapTarget(4, 4)}
                     style={[s.toolbarBtn, toolMode === 'select' && s.toolbarBtnActive]}
                     onPress={selectSelectTool}
                     {...({ title: 'Turn this on, then click or drag across the diamonds you want to grab - just like coloring.' } as any)}
@@ -1001,7 +1002,7 @@ export default function BuildScreen({
                     </Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
+                  <TouchableOpacity {...tapTarget(4, 4)}
                     style={[s.toolbarBtn, selectedCells.size === 0 && s.toolbarBtnDisabled]}
                     onPress={handleReset}
                     disabled={selectedCells.size === 0}
@@ -1010,7 +1011,7 @@ export default function BuildScreen({
                     <Text style={[s.toolbarBtnTxt, selectedCells.size === 0 && s.toolbarBtnDisabledTxt]}>Reset</Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
+                  <TouchableOpacity {...tapTarget(4, 4)}
                     style={[s.toolbarBtn, selectedCells.size === 0 && s.toolbarBtnDisabled]}
                     onPress={handleDuplicate}
                     disabled={selectedCells.size === 0}
@@ -1019,7 +1020,7 @@ export default function BuildScreen({
                     <Text style={[s.toolbarBtnTxt, selectedCells.size === 0 && s.toolbarBtnDisabledTxt]}>Duplicate</Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
+                  <TouchableOpacity {...tapTarget(4, 4)}
                     style={[s.toolbarBtn, selectedCells.size === 0 && s.toolbarBtnDisabled]}
                     onPress={handleMove}
                     disabled={selectedCells.size === 0}
@@ -1045,7 +1046,7 @@ export default function BuildScreen({
 
   const collapsedSidebarToggle = (
     <View style={s.sidebarCollapsedStrip}>
-      <TouchableOpacity
+      <TouchableOpacity {...tapTarget()}
         style={s.sidebarExpandBtn}
         onPress={() => setSidebarCollapsed(false)}
         {...({ title: 'Show design controls (colors, sizing, selection tools)' } as any)}
@@ -1055,7 +1056,7 @@ export default function BuildScreen({
 
       <View style={s.collapsedColorsCol}>
         {palette.slice(0, config.colorCount).map((c, i) => (
-          <TouchableOpacity
+          <TouchableOpacity {...tapTarget(undefined, 3, selectedColorIdx === i ? 3 : 1.5)}
             key={i}
             style={[
               s.collapsedCircleBtn,
@@ -1100,7 +1101,7 @@ export default function BuildScreen({
           {header}
 
           <View style={orientation === 'horizontal' || stackSidebar ? s.bodyColumn : s.bodyRow}>
-            <TouchableOpacity
+            <TouchableOpacity {...tapTarget()}
               style={s.diagramToggleBtn}
               onPress={() => setShowDiagramPreview(v => !v)}
             >
@@ -1176,13 +1177,12 @@ export default function BuildScreen({
                 />
               </View>
 
-              {orientation === 'horizontal' && (
-                <StripeControls
-                  mode={stripeMode}
-                  onModeChange={mode => { if (!floatingOp) setStripeMode(mode); }}
-                  scrolls={gridContentWidth > gridWindowWidth + 1}
-                />
-              )}
+              <StripeControls
+                mode={stripeMode}
+                onModeChange={mode => { if (!floatingOp) setStripeMode(mode); }}
+                scrolls={gridContentWidth > gridWindowWidth + 1}
+                markersBelow={orientation === 'horizontal' && stripeMode != null}
+              />
 
               <GridEdgeControls
                 axis="row"

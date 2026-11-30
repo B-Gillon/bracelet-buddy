@@ -11,6 +11,7 @@ import { rawRows } from '../utils/solver/lattice';
 import type { KnotType } from '../utils/solver/knots';
 import KnotArrow from './KnotArrow';
 import KnotLegend from './KnotLegend';
+import { tapTarget } from '../utils/tapTarget';
 
 // The Build Center detail page's main instructional view - ONE continuous
 // diagram for the whole pattern, matching how a real reference pattern
@@ -315,6 +316,9 @@ export default function BuildInstructionView({
           ))}
         </View>
       )}
+      {!hideHeader && !!diagram.spare && (
+        <Text style={s.spareLine}>{diagram.spare} of these strings can be any color.</Text>
+      )}
       {!hideHeader && <KnotLegend />}
       <View style={[s.container, isPhone && s.containerPhone]}>
         <View style={[s.marginCol, { height: totalHeight, width: g.marginWidth }]}>
@@ -325,7 +329,7 @@ export default function BuildInstructionView({
             return (
               <View key={row.index} style={[s.marginRow, { top: y, height: g.rowHeight }]}>
                 <Text style={[s.marginRowTxt, isDone && s.marginRowTxtDone]}>Row {row.displayNumber}</Text>
-                <TouchableOpacity
+                <TouchableOpacity {...tapTarget(undefined, undefined, 1.5)}
                   style={[s.doneToggle, isDone && s.doneToggleOn, isDone && !canUndo && s.doneToggleLocked]}
                   disabled={isDone && !canUndo}
                   onPress={() => (isDone ? onUndoRowDone(row.index) : onMarkRowDone(row.index))}
@@ -519,8 +523,10 @@ export function makeStyles(theme: Theme) {
       elevation: 3,
     },
     tallyCount: { fontSize: 13, fontWeight: '600', color: theme.textMuted },
+    spareLine: { fontSize: 13, color: theme.textSubtle, textAlign: 'center', marginTop: -12, marginBottom: 16 },
 
-    marginCol: { width: MARGIN_WIDTH, position: 'relative', flexShrink: 0 },
+    // above the diagram, which the checkboxes' touch areas reach into
+    marginCol: { width: MARGIN_WIDTH, position: 'relative', flexShrink: 0, zIndex: 1 },
     marginRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
     marginRowTxt: { fontSize: 13, fontWeight: '700', color: theme.textMuted },
     marginRowTxtDone: { color: theme.success },

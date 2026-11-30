@@ -423,7 +423,7 @@ export async function stripeTests(check: Check, run: Run) {
   // a pattern that is all stripes has no length in diamonds to show
   const single = [{ after: 0, color: 'R' }];
   check('size label: diamonds', sizeLabel(40, 6) === '40 x 6' && sizeLabel(40, 6, single) === '40 x 6');
-  check('size label: stripes only', sizeLabel(0, 6, [...single, ...single]) === '2 stripes x 6' && sizeLabel(0, 6, single) === '1 stripe x 6');
+  check('size label: stripes only', sizeLabel(0, 6, [...single, ...single]) === '2 stripes, 12 strings' && sizeLabel(0, 6, single) === '1 stripe, 12 strings');
 
   await goldenStripes(check, valid);
 }
