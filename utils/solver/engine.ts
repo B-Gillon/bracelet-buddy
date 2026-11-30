@@ -129,6 +129,8 @@ async function chooseBuild(pattern: PatternInput, lat: Lattice, backend: Backend
       }
       status = m.sat.solve(assumed, deadline);
     }
+    // the verdict found a build, so 'unsat' here is a fault, not a time limit
+    if (status === 'unsat') throw new Error('no build for a valid pattern');
     if (status !== 'sat') return null;
     const colorOf = (e: number) => lat.colors[m.x[e].findIndex((v) => m.sat.value(v))];
     const build: ChosenBuild = {

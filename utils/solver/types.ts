@@ -14,8 +14,13 @@ export type CellRef = { grid: 'main' | 'gap'; row: number; col: number };
 export type BuildEdge = { r: number; p: number; q: number; color: string };
 export type ChosenBuild = { start: string[]; edges: BuildEdge[] };
 
+// Why an answer is unresolved: the solver did not load, it ran out of time, or
+// it stopped with an error.
+export type UnresolvedReason = 'load' | 'timeout' | 'error';
+
 export type SolveResult = {
   verdict: Verdict;
+  reason?: UnresolvedReason; // unresolved only
   // invalid only: painted cells that cannot all be matched. Empty if they were
   // not found within the time limit.
   conflictCells: CellRef[];

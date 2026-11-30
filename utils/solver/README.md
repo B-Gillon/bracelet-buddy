@@ -12,6 +12,7 @@ entry point. It never rejects.
 
 - `verdict`: `valid`, `invalid` or `unresolved`. A time limit (20 s to solve,
   15 s to load) or any failure is `unresolved`, never `invalid`.
+- `reason`: for `unresolved`, `load`, `timeout` or `error`.
 - `conflictCells`: for `invalid`, painted cells that cannot all be matched.
 - `notice`: for `valid`, set when no build matches every painted end half-diamond.
 - `build`: for `valid`, the start strings and every edge color of one build. The

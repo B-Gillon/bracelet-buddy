@@ -118,23 +118,47 @@ async function main() {
 
   // the entry point: failures and timeouts are 'unresolved'
   const none = await checkBuildability(plain, plain.palette); // no Worker in node
-  check('no worker support is unresolved', none.verdict === 'unresolved');
+  check('no worker support is a load failure', none.verdict === 'unresolved' && none.reason === 'load');
   const fake = (reply?: (w: WorkerLike) => void) => () => {
     const w: WorkerLike = { postMessage() {}, terminate() {}, onmessage: null, onerror: null };
     if (reply) setTimeout(() => reply(w), 1);
     return w;
   };
   const silent = await checkBuildability(plain, plain.palette, { createWorker: fake(), loadLimitMs: 30 });
-  check('load limit is unresolved', silent.verdict === 'unresolved');
+  check('load limit is a load failure', silent.verdict === 'unresolved' && silent.reason === 'load');
   const stuck = await checkBuildability(plain, plain.palette, {
     createWorker: fake((w) => w.onmessage?.({ data: { type: 'ready' } })),
     timeLimitMs: 30,
   });
-  check('solve limit is unresolved', stuck.verdict === 'unresolved');
+  check('solve limit is a timeout', stuck.verdict === 'unresolved' && stuck.reason === 'timeout');
   const broken = await checkBuildability(plain, plain.palette, {
     createWorker: fake((w) => w.onerror?.({ message: 'expected by the test' })),
   });
-  check('worker error is unresolved', broken.verdict === 'unresolved');
+  check('worker error before ready is a load failure', broken.verdict === 'unresolved' && broken.reason === 'load');
+  const ready = (then: (w: WorkerLike) => void) =>
+    fake((w) => {
+      w.onmessage?.({ data: { type: 'ready' } });
+      then(w);
+    });
+  const crashed = await checkBuildability(plain, plain.palette, {
+    createWorker: ready((w) => w.onerror?.({ message: 'expected by the test' })),
+  });
+  check('worker crash after ready is an error', crashed.verdict === 'unresolved' && crashed.reason === 'error');
+  const threw = await checkBuildability(plain, plain.palette, {
+    createWorker: ready((w) => w.onmessage?.({ data: { type: 'error', message: 'expected by the test' } })),
+  });
+  check('solver error after ready is an error', threw.verdict === 'unresolved' && threw.reason === 'error');
+  const gaveUp = await checkBuildability(plain, plain.palette, {
+    createWorker: ready((w) => w.onmessage?.({ data: { type: 'done', result: late } })),
+  });
+  check('solver giving up is a timeout', gaveUp.verdict === 'unresolved' && gaveUp.reason === 'timeout');
+  const proven = await checkBuildability(plain, plain.palette, {
+    createWorker: ready((w) => {
+      w.onmessage?.({ data: { type: 'invalid', result: b } });
+      w.onerror?.({ message: 'expected by the test' });
+    }),
+  });
+  check('proven invalid survives a crash', proven.verdict === 'invalid' && proven.reason === undefined);
 
   await golden();
   console.log(`${passed} passed, ${failed} failed`);

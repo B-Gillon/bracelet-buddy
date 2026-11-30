@@ -18,7 +18,7 @@ import TraceableInstructionView from '../components/TraceableInstructionView';
 import { checkBuildability } from '../utils/solver/checkBuildability';
 import { NO_BUILD, toDiagramData } from '../utils/solver/diagram';
 import { unpaintedCells } from '../utils/solver/lattice';
-import type { CellRef, SolveResult } from '../utils/solver/types';
+import type { CellRef, SolveResult, UnresolvedReason } from '../utils/solver/types';
 // TEMPORARY comparison switch (?solver=old) - remove after testing is approved.
 import { USE_OLD_SOLVER, runOldCheck } from '../utils/oldSolverSwitch.TEMPORARY';
 import { storageGet, storageSet, STORAGE_KEYS } from '../utils/storage';
@@ -70,6 +70,22 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
   return false;
 }
+
+// What to say when a pattern couldn't be checked, by why it couldn't.
+const UNRESOLVED_MESSAGES: Record<UnresolvedReason, { title: string; text: string }> = {
+  load: {
+    title: "We Couldn't Load the Pattern Checker",
+    text: "We couldn't start the checker, so we can't say whether this pattern can be tied. Check your connection and open it again. You can practice tracing it below.",
+  },
+  timeout: {
+    title: "This Pattern Couldn't Be Checked in Time",
+    text: "Checking took too long, so we can't say whether this pattern can be tied. It may still be buildable. You can practice tracing it below.",
+  },
+  error: {
+    title: 'Something Went Wrong While Checking',
+    text: "The checker stopped unexpectedly, so we can't say whether this pattern can be tied. Opening it again may help. You can practice tracing it below.",
+  },
+};
 
 // Cells for Design Center to highlight, and the grid they were found in.
 export type ConflictHighlight = { cells: CellRef[]; gridKey: string };
@@ -258,17 +274,23 @@ export default function BuildCenterScreen({
   }
 
   // The colors Practice Tracing offers: those of the start strings of the
-  // solver's build. Where there is no build (still checking, invalid,
-  // unresolved, or ?solver=old) it falls back to Row 1's painted colors.
-  // dualGrid.main is [widthIndex][lengthIndex], so row 1 is main[r][0].
+  // solver's build, or every painted color where there is no build (still
+  // checking, invalid or unresolved), in palette order.
   const tracePalette = useMemo(() => {
-    if (!detailGrid) return [];
-    const colors =
-      !old && result?.build
-        ? result.build.start
-        : detailGrid.main.map(row => row[0] ?? null);
+    if (!detailGrid || !detailConfig) return [];
+    let colors: (string | null)[];
+    if (old) {
+      // TEMPORARY (?solver=old): Row 1's colors, as before. dualGrid.main is
+      // [widthIndex][lengthIndex], so row 1 is main[r][0].
+      colors = detailGrid.main.map(row => row[0] ?? null);
+    } else if (result?.build) {
+      colors = result.build.start;
+    } else {
+      const painted = new Set([...detailGrid.main.flat(), ...detailGrid.gap.flat()]);
+      colors = [...detailConfig.palette.filter(c => painted.has(c)), ...painted];
+    }
     return Array.from(new Set(colors.filter((c): c is string => c != null)));
-  }, [detailGrid, old, result]);
+  }, [detailGrid, detailConfig, old, result]);
 
   // Guards against losing progress on a real page close/refresh - only
   // fires while there's a genuine unsaved change sitting in the (brief)
@@ -424,14 +446,22 @@ export default function BuildCenterScreen({
               ) : status === 'unresolved' ? (
                 // A time limit or failure, NOT a proven contradiction, so no
                 // button back to the editor.
-                <View style={s.blockedWrapper}>
-                  <Text style={s.blockedTitle}>This Pattern Couldn't Be Fully Checked</Text>
-                  <Text style={s.blockedText}>
-                    This pattern is complex enough that we couldn't finish checking it - it
-                    might still be buildable, we just can't confirm it yet. You can practice
-                    tracing it by hand below in the meantime.
-                  </Text>
-                </View>
+                old ? (
+                  // TEMPORARY (?solver=old): the old message.
+                  <View style={s.blockedWrapper}>
+                    <Text style={s.blockedTitle}>This Pattern Couldn't Be Fully Checked</Text>
+                    <Text style={s.blockedText}>
+                      This pattern is complex enough that we couldn't finish checking it - it
+                      might still be buildable, we just can't confirm it yet. You can practice
+                      tracing it by hand below in the meantime.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={s.blockedWrapper}>
+                    <Text style={s.blockedTitle}>{UNRESOLVED_MESSAGES[result?.reason ?? 'error'].title}</Text>
+                    <Text style={s.blockedText}>{UNRESOLVED_MESSAGES[result?.reason ?? 'error'].text}</Text>
+                  </View>
+                )
               ) : status === 'invalid' ? (
                 old ? (
                   // TEMPORARY (?solver=old): the old blocked message.
