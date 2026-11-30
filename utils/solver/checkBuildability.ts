@@ -1,8 +1,15 @@
 // THE ONE ENTRY POINT for the app: one async function. To use a server instead
 // of the browser, replace this file with a fetch that returns the same
 // SolveResult.
-import { unpaintedCells } from './lattice';
-import { unresolvedResult, type Cell, type Grids, type SolveResult, type UnresolvedReason } from './types';
+import { isUnfinished } from './lattice';
+import {
+  unresolvedResult,
+  type Cell,
+  type Grids,
+  type SolveResult,
+  type StripedGrids,
+  type UnresolvedReason,
+} from './types';
 
 export const SOLVER_WORKER_URL = '/solver/solver-worker.js';
 export const SOLVE_LIMIT_MS = 20_000;
@@ -32,9 +39,13 @@ function defaultWorker(): WorkerLike | null {
 // Never rejects and never turns a failure into 'invalid'. An unresolved answer
 // says why in `reason`. Unfinished patterns must be refused by the caller; here
 // they are only reported as 'unresolved', with no reason.
-export function checkBuildability(grids: Grids, palette: Cell[], options: CheckOptions = {}): Promise<SolveResult> {
+export function checkBuildability(
+  grids: Grids | StripedGrids, // a plain diamond pattern, or sections with stripe rows
+  palette: Cell[],
+  options: CheckOptions = {},
+): Promise<SolveResult> {
   const timeLimitMs = options.timeLimitMs ?? SOLVE_LIMIT_MS;
-  if (unpaintedCells(grids).length > 0) return Promise.resolve(unresolvedResult());
+  if (isUnfinished(grids)) return Promise.resolve(unresolvedResult());
 
   return new Promise((resolve) => {
     const started = Date.now();
@@ -74,7 +85,11 @@ export function checkBuildability(grids: Grids, palette: Cell[], options: CheckO
         ready = true;
         clearTimeout(loading);
         timer = setTimeout(() => stop('timeout'), timeLimitMs + 100); // starts once loaded
-        worker?.postMessage({ pattern: { main: grids.main, gap: grids.gap, palette }, timeLimitMs });
+        const pattern =
+          'sections' in grids
+            ? { strings: grids.strings, sections: grids.sections, palette }
+            : { main: grids.main, gap: grids.gap, palette };
+        worker?.postMessage({ pattern, timeLimitMs });
       } else if (data.type === 'invalid') best = data.result;
       // the solver itself only gives up when its time is spent
       else if (data.type === 'done')

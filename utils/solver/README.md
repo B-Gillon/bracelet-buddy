@@ -21,6 +21,22 @@ entry point. It never rejects.
 Unpainted cells (any empty cell in either grid) are refused before solving.
 Web only: where there are no web workers the answer is `unresolved`.
 
+## Stripe rows (not used by the app yet)
+
+`checkBuildability` also takes `{ strings, sections }`. Sections are tied in
+order: diamond sections (`main`, `gap`, as above) and single stripe rows
+(`color`).
+
+- In a stripe, the string at the left or right edge knots across all the others
+  and finishes on the other side; the others move one place toward the side it
+  left. It must have the stripe's color. The solver picks the side.
+- Each diamond section has its own two flat ends, with the same rules as the
+  ends of a plain pattern. Two diamond sections may not touch.
+- Among valid builds: painted end half-diamonds first (as below), then the fewest
+  side changes from one stripe to the next, then 'left' at the earliest stripe.
+- `build.sections` lists each section; `conflictStripes` and `sideChanges` are
+  set where they apply. `diagram.ts` does not draw sections yet.
+
 ## Build
 
 The app loads the prebuilt files in `public/solver/`. They are committed, and

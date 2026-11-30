@@ -1,15 +1,34 @@
-// The knot lattice for the none/none boundary and the painted palette.
-// Port of prototypes/ortools/lattice.py and checker.py.
-import type { Cell, CellRef, Grids, PatternInput } from './types';
+// The knot lattice for the none/none boundary and the painted palette, plus
+// stripe rows between diamond sections. The diamond part is a port of
+// prototypes/ortools/lattice.py and checker.py.
+import type { Cell, CellRef, Grids, SolverInput } from './types';
 
-export type Node = { r: number; p: number; color: string; inc: number[]; out: number[] };
-export type Lattice = {
+// end: in an end column of its section. middle: an end node that is not a top or
+// bottom half-diamond, so it never decides the verdict.
+export type Node = { s: number; r: number; p: number; color: string; end: boolean; middle: boolean; inc: number[]; out: number[] };
+
+export type DiamondPart = {
+  type: 'diamonds';
+  section: number;
+  grids: Grids;
   rows: string[][];
   edges: { r: number; p: number; q: number }[];
-  cuts: number[][];   // edges leaving raw row r, in string order
+  offset: number; // of this section's edges among all string segments
+  cuts: number[][]; // segments leaving raw row r, in string order
+};
+// in and out are the segments before and after the stripe, in string order
+export type StripePart = { type: 'stripe'; section: number; color: string; in: number[]; out: number[] };
+
+export type Lattice = {
+  sectioned: boolean; // false for a plain diamond pattern
+  segments: number; // string segments, each with one color
+  start: number[]; // the segments at the very start, in string order
+  parts: (DiamondPart | StripePart)[];
+  stripes: StripePart[];
+  links: [number, number][]; // pairs that are the same string, across sections
   knots: Node[];
   passthrough: Node[];
-  boundary: Node[];   // both end columns, including the ignored middle diamonds
+  boundary: Node[]; // the end columns, including the ignored middle diamonds
   colors: string[];
 };
 
@@ -38,13 +57,24 @@ export function unpaintedCells(grids: Grids): CellRef[] {
   return out;
 }
 
-export function buildLattice(pattern: PatternInput): Lattice {
-  const raw = rawRows(pattern);
+export function isUnfinished(input: SolverInput | Grids | { sections: SectionList }): boolean {
+  if (!('sections' in input)) return unpaintedCells(input).length > 0;
+  return input.sections.some((x) => (x.type === 'stripe' ? x.color == null : unpaintedCells(x).length > 0));
+}
+type SectionList = Extract<SolverInput, { sections: unknown }>['sections'];
+
+function diamondSection(grids: Grids, section: number, offset: number) {
+  const raw = rawRows(grids);
   if (raw.some((row) => row.some((c) => c == null))) throw new Error('pattern has unpainted cells');
   const rows = raw as string[][];
   const last = rows.length - 1;
-  const nodes: Node[][] = rows.map((row, r) => row.map((color, p) => ({ r, p, color, inc: [], out: [] })));
-  const edges: Lattice['edges'] = [];
+  const nodes: Node[][] = rows.map((row, r) =>
+    row.map((color, p) => {
+      const end = r === 0 || r === last;
+      return { s: section, r, p, color, end, middle: end && p > 0 && p < row.length - 1, inc: [], out: [] };
+    }),
+  );
+  const edges: DiamondPart['edges'] = [];
   const cuts: number[][] = [];
   for (let r = 0; r < last; r++) {
     const here = rows[r].length;
@@ -53,7 +83,7 @@ export function buildLattice(pattern: PatternInput): Lattice {
     for (let p = 0; p < here; p++) {
       for (const q of here > below ? [p - 1, p] : [p, p + 1]) {
         if (q < 0 || q >= below) continue;
-        const e = edges.length;
+        const e = offset + edges.length;
         edges.push({ r, p, q });
         nodes[r][p].out.push(e);
         nodes[r + 1][q].inc.push(e);
@@ -62,57 +92,127 @@ export function buildLattice(pattern: PatternInput): Lattice {
     }
     cuts.push(cut.sort((a, b) => a.key - b.key || a.p - b.p).map((x) => x.e));
   }
-  const knots: Node[] = [];
-  const passthrough: Node[] = [];
-  const boundary: Node[] = [];
-  nodes.forEach((row, r) =>
-    row.forEach((node, p) => {
-      if (r === 0 || r === last) boundary.push(node);
-      else if (r % 2 === 0 && (p === 0 || p === row.length - 1)) passthrough.push(node);
-      else knots.push(node);
-    }),
-  );
-  // String colors: only colors painted somewhere, in palette order first.
-  const painted = new Set(rows.flat());
-  const listed = pattern.palette.filter((c): c is string => c != null && painted.has(c));
-  const colors = [...new Set([...listed, ...painted])];
-  return { rows, edges, cuts, knots, passthrough, boundary, colors };
+  const part: DiamondPart = { type: 'diamonds', section, grids, rows, edges, offset, cuts };
+  return { part, nodes };
 }
 
-export const isEndMiddle = (lat: Lattice, n: Node) =>
-  (n.r === 0 || n.r === lat.rows.length - 1) && n.p > 0 && n.p < lat.rows[n.r].length - 1;
+export function buildLattice(input: SolverInput): Lattice {
+  const sectioned = 'sections' in input;
+  const sections = 'sections' in input ? input.sections : [{ type: 'diamonds' as const, main: input.main, gap: input.gap }];
+  let strings = 'sections' in input ? input.strings : 2 * input.main.length;
+  if (sectioned && !(Number.isInteger(strings) && strings >= 2 && strings % 2 === 0))
+    throw new Error('strings must be an even number');
+  if (!sections.length) throw new Error('pattern has no sections');
+
+  const lat: Lattice = {
+    sectioned, segments: 0, start: [], parts: [], stripes: [], links: [],
+    knots: [], passthrough: [], boundary: [], colors: [],
+  };
+  const fresh = () => Array.from({ length: strings }, () => lat.segments++);
+  const used: string[] = [];
+  let state: number[] | null = null; // the segments at the current cut
+
+  sections.forEach((section, s) => {
+    if (section.type === 'stripe') {
+      if (section.color == null) throw new Error('pattern has unpainted cells');
+      if (!state) lat.start = state = fresh();
+      const stripe: StripePart = { type: 'stripe', section: s, color: section.color, in: state, out: fresh() };
+      lat.parts.push(stripe);
+      lat.stripes.push(stripe);
+      used.push(section.color);
+      state = stripe.out;
+      return;
+    }
+    if (sections[s - 1]?.type === 'diamonds') throw new Error('two diamond sections are next to each other');
+    const { main, gap } = section;
+    const length = main[0]?.length ?? 0;
+    if (sectioned) {
+      const fits =
+        main.length * 2 === strings && gap.length === main.length + 1 && length > 0 &&
+        main.every((row) => row.length === length) && gap.every((row) => row.length === length + 1);
+      if (!fits) throw new Error(`section ${s} does not fit ${strings} strings`);
+    }
+    const { part, nodes } = diamondSection(section, s, lat.segments);
+    lat.segments += part.edges.length;
+    const entry = part.cuts[0];
+    if (!state) lat.start = entry;
+    else state.forEach((segment, i) => lat.links.push([segment, entry[i]]));
+    state = part.cuts[part.cuts.length - 1];
+    lat.parts.push(part);
+    used.push(...part.rows.flat());
+    nodes.forEach((row, r) =>
+      row.forEach((node, p) => {
+        if (node.end) lat.boundary.push(node);
+        else if (r % 2 === 0 && (p === 0 || p === row.length - 1)) lat.passthrough.push(node);
+        else lat.knots.push(node);
+      }),
+    );
+  });
+
+  // String colors: only colors painted somewhere, in palette order first.
+  const painted = new Set(used);
+  const listed = input.palette.filter((c): c is string => c != null && painted.has(c));
+  lat.colors = [...new Set([...listed, ...painted])];
+  return lat;
+}
 
 export function cellOf(grids: Grids, node: { r: number; p: number }): CellRef {
   const grid = node.r % 2 ? 'main' : 'gap';
   return { grid, row: grids[grid].length - 1 - node.p, col: Math.floor(node.r / 2) };
 }
 
-// Independent check of a "valid" answer: simulate 2N strings, left to right.
-export function checkBuild(grids: Grids, start: string[], swaps: Map<string, boolean>): void {
-  const rows = rawRows(grids) as string[][];
-  const n = grids.main.length;
-  const strings = [...start];
+// The painted cell a node stands for, with its section number where the pattern
+// is given as sections.
+export function nodeCell(lat: Lattice, node: Node): CellRef {
+  const part = lat.parts.find((x) => x.section === node.s) as DiamondPart;
+  const cell = cellOf(part.grids, node);
+  return lat.sectioned ? { ...cell, section: node.s } : cell;
+}
+
+export const knotKey = (n: { s: number; r: number; p: number }) => `${n.s},${n.r},${n.p}`;
+
+// Independent check of a "valid" answer: simulate the strings from start to
+// finish. swaps is keyed by knotKey, fromRight by section number.
+export function checkBuild(
+  lat: Lattice,
+  start: string[],
+  swaps: Map<string, boolean>,
+  fromRight: Map<number, boolean>,
+): void {
   const fail = (what: string) => {
     throw new Error(`solver answer disagrees with the simulation: ${what}`);
   };
-  const halfDiamonds = (r: number) => {
-    if (rows[r][0] !== strings[0] || rows[r][n] !== strings[2 * n - 1]) fail(`half-diamond in raw row ${r}`);
-  };
-  if (start.length !== 2 * n) fail('start length');
-  halfDiamonds(0);
-  for (let r = 1; r < rows.length - 1; r++) {
-    const isMain = r % 2 === 1;
-    for (let p = isMain ? 0 : 1; p < n; p++) {
-      const left = isMain ? 2 * p : 2 * p - 1;
-      const a = strings[left];
-      const b = strings[left + 1];
-      if (rows[r][p] !== a && rows[r][p] !== b) fail(`raw row ${r} knot ${p}`);
-      if (swaps.get(`${r},${p}`)) {
-        strings[left] = b;
-        strings[left + 1] = a;
-      }
+  const strings = [...start];
+  if (start.length !== lat.start.length) fail('start length');
+  for (const part of lat.parts) {
+    if (part.type === 'stripe') {
+      const right = fromRight.get(part.section) === true;
+      const leader = (right ? strings.pop() : strings.shift()) as string;
+      if (leader !== part.color) fail(`stripe in section ${part.section}`);
+      if (right) strings.unshift(leader);
+      else strings.push(leader);
+      continue;
     }
-    if (!isMain) halfDiamonds(r);
+    const { rows, section: s } = part;
+    const n = (strings.length / 2) | 0;
+    const halfDiamonds = (r: number) => {
+      if (rows[r][0] !== strings[0] || rows[r][n] !== strings[2 * n - 1]) fail(`half-diamond in raw row ${r}`);
+    };
+    halfDiamonds(0);
+    for (let r = 1; r < rows.length - 1; r++) {
+      const isMain = r % 2 === 1;
+      for (let p = isMain ? 0 : 1; p < n; p++) {
+        const left = isMain ? 2 * p : 2 * p - 1;
+        const a = strings[left];
+        const b = strings[left + 1];
+        if (rows[r][p] !== a && rows[r][p] !== b) fail(`raw row ${r} knot ${p}`);
+        if (swaps.get(knotKey({ s, r, p }))) {
+          strings[left] = b;
+          strings[left + 1] = a;
+        }
+      }
+      if (!isMain) halfDiamonds(r);
+    }
+    halfDiamonds(rows.length - 1);
   }
-  halfDiamonds(rows.length - 1);
 }

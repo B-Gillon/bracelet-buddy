@@ -9,6 +9,7 @@ import { checkBuildability, type WorkerLike } from './checkBuildability';
 import { toDiagramData } from './diagram';
 import { analyze } from './engine';
 import { rawRows, unpaintedCells } from './lattice';
+import { stripeTests } from './stripes.test.manual';
 import type { Grids, PatternInput, SolveResult } from './types';
 
 const backend = cadicalBackend();
@@ -161,6 +162,7 @@ async function main() {
   check('proven invalid survives a crash', proven.verdict === 'invalid' && proven.reason === undefined);
 
   await golden();
+  await stripeTests(check, (pattern) => analyze(pattern, backend, Date.now() + 20_000));
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) (globalThis as any).process.exitCode = 1;
 }

@@ -1,22 +1,30 @@
-// The none/none, painted-palette model as clauses. Hidden string colors and
-// edge colors are variables of one constraint problem; nothing is assigned
-// afterwards. The SAT solver is passed in.
+// The none/none, painted-palette model as clauses, with stripe rows. Hidden
+// string colors, edge colors and stripe sides are variables of one constraint
+// problem; nothing is assigned afterwards. The SAT solver is passed in.
 //
 // Determinism: a fresh solver, a fixed variable and clause order and a pinned
 // solver version give the same build for the same pattern. If a time limit
 // stops any step of choosing the build, the answer is 'unresolved' rather than
 // a different build.
 import type { Backend, Sat } from './backends/types';
-import { buildLattice, cellOf, checkBuild, isEndMiddle, type Lattice, type Node } from './lattice';
-import { unresolvedResult, type CellRef, type ChosenBuild, type PatternInput, type SolveResult } from './types';
+import { buildLattice, checkBuild, knotKey, nodeCell, type Lattice, type Node, type StripePart } from './lattice';
+import {
+  unresolvedResult,
+  type BuildSection,
+  type ChosenBuild,
+  type SolveResult,
+  type SolverInput,
+} from './types';
 
-type Model = { sat: Sat; x: number[][]; swap: Map<string, number> };
+// side: per stripe, true when the leading string starts from the right
+type Model = { sat: Sat; x: number[][]; swap: Map<string, number>; side: number[] };
 
-// Strings only: one color per edge, one swap/hold choice per knot. No paint.
+// Strings only: one color per segment, one swap/hold choice per knot, one side
+// per stripe. No paint.
 async function stringModel(lat: Lattice, backend: Backend): Promise<Model> {
   const sat = await backend.create();
   const k = lat.colors.length;
-  const x = lat.edges.map(() => Array.from({ length: k }, () => sat.newVar()));
+  const x = Array.from({ length: lat.segments }, () => Array.from({ length: k }, () => sat.newVar()));
   for (const vars of x) {
     sat.add([...vars]);
     for (let i = 0; i < k; i++) for (let j = i + 1; j < k; j++) sat.add([-vars[i], -vars[j]]);
@@ -30,29 +38,49 @@ async function stringModel(lat: Lattice, backend: Backend): Promise<Model> {
   const swap = new Map<string, number>();
   for (const n of lat.knots) {
     const s = sat.newVar();
-    swap.set(`${n.r},${n.p}`, s);
+    swap.set(knotKey(n), s);
     same(n.inc[0], n.out[0], [s]);
     same(n.inc[1], n.out[1], [s]);
     same(n.inc[1], n.out[0], [-s]);
     same(n.inc[0], n.out[1], [-s]);
   }
   for (const n of lat.passthrough) same(n.inc[0], n.out[0], []);
-  return { sat, x, swap };
+  for (const [a, b] of lat.links) same(a, b, []);
+  // The leader crosses to the other side; every other string moves one place
+  // toward the side it left.
+  const side = lat.stripes.map((stripe) => {
+    const right = sat.newVar();
+    const w = stripe.in.length;
+    for (let p = 0; p < w; p++) {
+      same(stripe.in[(p + 1) % w], stripe.out[p], [right]);
+      same(stripe.in[(p + w - 1) % w], stripe.out[p], [-right]);
+    }
+    return right;
+  });
+  return { sat, x, swap, side };
 }
 
-// The edges on which a node's painted color may appear.
-const paintEdges = (lat: Lattice, n: Node) =>
-  n.r === 0 || n.r === lat.rows.length - 1 ? [...n.inc, ...n.out] : n.inc;
+// The segments on which a node's painted color may appear.
+const paintEdges = (n: Node) => (n.end ? [...n.inc, ...n.out] : n.inc);
 
 const paintClause = (lat: Lattice, m: Model, n: Node) => {
   const c = lat.colors.indexOf(n.color);
-  return paintEdges(lat, n).map((e) => m.x[e][c]);
+  return paintEdges(n).map((e) => m.x[e][c]);
 };
 
-const inOrder = (nodes: Node[]) => nodes.sort((a, b) => a.r - b.r || a.p - b.p);
+// A stripe's leading string, whichever side it starts from, has its color.
+const stripeClauses = (lat: Lattice, m: Model, stripe: StripePart, i: number) => {
+  const c = lat.colors.indexOf(stripe.color);
+  return [
+    [m.side[i], m.x[stripe.in[0]][c]],
+    [-m.side[i], m.x[stripe.in[stripe.in.length - 1]][c]],
+  ];
+};
+
+const inOrder = (nodes: Node[]) => nodes.sort((a, b) => a.s - b.s || a.r - b.r || a.p - b.p);
 const allNodes = (lat: Lattice) => inOrder([...lat.knots, ...lat.passthrough, ...lat.boundary]);
 // The nodes that decide the verdict: all but the end middle half-diamonds.
-const verdictNodes = (lat: Lattice) => allNodes(lat).filter((n) => !isEndMiddle(lat, n));
+const verdictNodes = (lat: Lattice) => allNodes(lat).filter((n) => !n.middle);
 
 // Paint as switchable assumptions: keep[i] true enforces node i's color.
 async function switchable(lat: Lattice, backend: Backend, nodes: Node[]) {
@@ -69,19 +97,28 @@ async function verdictOf(lat: Lattice, backend: Backend, deadline: number) {
   const m = await stringModel(lat, backend);
   try {
     for (const n of verdictNodes(lat)) m.sat.add(paintClause(lat, m, n));
+    lat.stripes.forEach((stripe, i) => stripeClauses(lat, m, stripe, i).forEach((c) => m.sat.add(c)));
     return m.sat.solve([], deadline);
   } finally {
     m.sat.dispose();
   }
 }
 
-// An irreducible set of painted cells that cannot all be kept (not unique).
-async function conflictOf(pattern: PatternInput, lat: Lattice, backend: Backend, deadline: number): Promise<CellRef[]> {
+// An irreducible set of painted cells and stripes that cannot all be kept (not
+// unique).
+async function conflictOf(lat: Lattice, backend: Backend, deadline: number) {
+  const none = { cells: [], stripes: [] as number[] };
   const nodes = verdictNodes(lat);
-  const { m, keep } = await switchable(lat, backend, nodes);
+  const { m, keep: keepNodes } = await switchable(lat, backend, nodes);
+  const keepStripes = lat.stripes.map((stripe, i) => {
+    const lit = m.sat.newVar();
+    stripeClauses(lat, m, stripe, i).forEach((c) => m.sat.add([-lit, ...c]));
+    return lit;
+  });
+  const keep = [...keepNodes, ...keepStripes];
   try {
     const coreOf = (fallback: number[]) => (m.sat.core ? m.sat.core() : fallback);
-    if (m.sat.solve(keep, deadline) !== 'unsat') return [];
+    if (m.sat.solve(keep, deadline) !== 'unsat') return none;
     let chosen = coreOf(keep);
     const needed = new Set<number>();
     // Without cores, drop blocks first and halve them; with cores, one at a time.
@@ -102,21 +139,82 @@ async function conflictOf(pattern: PatternInput, lat: Lattice, backend: Backend,
         needed.add(lit);
       }
     }
-    return inOrder(chosen.map((lit) => nodes[keep.indexOf(lit)])).map((n) => cellOf(pattern, n));
+    const cells = inOrder(chosen.filter((lit) => keepNodes.includes(lit)).map((lit) => nodes[keepNodes.indexOf(lit)]));
+    const stripes = lat.stripes.filter((_, i) => chosen.includes(keepStripes[i])).map((s) => s.section);
+    return { cells: cells.map((n) => nodeCell(lat, n)), stripes };
   } finally {
     m.sat.dispose();
   }
 }
 
-// One build. Every verdict cell is matched, and as many end middle
+// A totalizer: out[j] is true whenever at least j+1 of the inputs are true.
+function totalizer(sat: Sat, inputs: number[]): number[] {
+  if (inputs.length <= 1) return inputs;
+  const half = inputs.length >> 1;
+  const a = totalizer(sat, inputs.slice(0, half));
+  const b = totalizer(sat, inputs.slice(half));
+  const out = inputs.map(() => sat.newVar());
+  for (let i = 0; i <= a.length; i++) {
+    for (let j = 0; j <= b.length; j++) {
+      if (i + j === 0) continue;
+      sat.add([...(i ? [-a[i - 1]] : []), ...(j ? [-b[j - 1]] : []), out[i + j - 1]]);
+    }
+  }
+  return out;
+}
+
+// Among the builds allowed by `assumed` (which the last solve satisfied): the
+// fewest side changes between one stripe and the next, then 'left' at the
+// earliest stripe that allows it. Returns the assumptions that fix every side,
+// with the model solved for them, or null if the time limit cut it short.
+function chooseSides(m: Model, assumed: number[], deadline: number) {
+  const { sat, side } = m;
+  const read = () => side.map((v) => sat.value(v));
+  let sides = read();
+  const changesIn = (s: boolean[]) => s.filter((right, i) => i > 0 && right !== s[i - 1]).length;
+  const change = side.slice(1).map((next, i) => {
+    const c = sat.newVar();
+    sat.add([-side[i], next, c]);
+    sat.add([side[i], -next, c]);
+    return c;
+  });
+  const atLeast = totalizer(sat, change);
+  const limit = (k: number) => (k < atLeast.length ? [-atLeast[k]] : []);
+  let low = 0;
+  let high = changesIn(sides);
+  while (low < high) {
+    const k = (low + high) >> 1;
+    const status = sat.solve([...assumed, ...limit(k)], deadline);
+    if (status === 'unknown') return null;
+    if (status === 'sat') {
+      sides = read();
+      high = changesIn(sides);
+    } else low = k + 1;
+  }
+  let fixed = [...assumed, ...limit(low)];
+  for (let i = 0; i < side.length; i++) {
+    const left = -side[i];
+    if (sides[i]) {
+      const status = sat.solve([...fixed, left], deadline);
+      if (status === 'unknown') return null;
+      if (status === 'sat') sides = read();
+    }
+    fixed = [...fixed, sides[i] ? side[i] : left];
+  }
+  return { assumed: fixed, changes: low };
+}
+
+// One build. Every verdict cell and stripe is matched, and as many end middle
 // half-diamonds as can be added one by one in a fixed order (all of them when
-// some build matches all). null if the time limit cut the choice short.
-async function chooseBuild(pattern: PatternInput, lat: Lattice, backend: Backend, deadline: number) {
+// some build matches all); then the sides are chosen. null if the time limit cut
+// the choice short.
+async function chooseBuild(lat: Lattice, backend: Backend, deadline: number) {
   const nodes = allNodes(lat);
   const { m, keep } = await switchable(lat, backend, nodes);
   try {
-    const ends = nodes.map((_, i) => i).filter((i) => isEndMiddle(lat, nodes[i]));
-    const base = keep.filter((_, i) => !isEndMiddle(lat, nodes[i]));
+    lat.stripes.forEach((stripe, i) => stripeClauses(lat, m, stripe, i).forEach((c) => m.sat.add(c)));
+    const ends = nodes.map((_, i) => i).filter((i) => nodes[i].middle);
+    const base = keep.filter((_, i) => !nodes[i].middle);
     let assumed = keep;
     let status = m.sat.solve(assumed, deadline);
     const allMatch = status === 'sat';
@@ -132,21 +230,45 @@ async function chooseBuild(pattern: PatternInput, lat: Lattice, backend: Backend
     // the verdict found a build, so 'unsat' here is a fault, not a time limit
     if (status === 'unsat') throw new Error('no build for a valid pattern');
     if (status !== 'sat') return null;
+    let sideChanges = 0;
+    if (lat.stripes.length) {
+      const sides = chooseSides(m, assumed, deadline);
+      if (!sides) return null;
+      sideChanges = sides.changes;
+      status = m.sat.solve(sides.assumed, deadline);
+      if (status === 'unsat') throw new Error('no build with the chosen sides');
+      if (status !== 'sat') return null;
+    }
     const colorOf = (e: number) => lat.colors[m.x[e].findIndex((v) => m.sat.value(v))];
-    const build: ChosenBuild = {
-      start: lat.cuts[0].map(colorOf),
-      edges: lat.edges.map((edge, e) => ({ ...edge, color: colorOf(e) })),
-    };
     const swaps = new Map<string, boolean>();
     for (const [key, v] of m.swap) swaps.set(key, m.sat.value(v));
-    checkBuild(pattern, build.start, swaps);
+    const fromRight = new Map(lat.stripes.map((s, i) => [s.section, m.sat.value(m.side[i])]));
+    const start = lat.start.map(colorOf);
+    checkBuild(lat, start, swaps, fromRight);
+    const build: ChosenBuild = { start, edges: [] };
+    const sections: BuildSection[] = lat.parts.map((part) => {
+      if (part.type === 'stripe') {
+        return {
+          type: 'stripe',
+          section: part.section,
+          side: fromRight.get(part.section) ? 'right' : 'left',
+          color: part.color,
+          before: part.in.map(colorOf),
+          after: part.out.map(colorOf),
+        };
+      }
+      const edges = part.edges.map((edge, e) => ({ ...edge, color: colorOf(part.offset + e) }));
+      return { type: 'diamonds', section: part.section, edges };
+    });
+    if (lat.sectioned) build.sections = sections;
+    else build.edges = (sections[0] as Extract<BuildSection, { type: 'diamonds' }>).edges;
     const unmatched = allMatch
       ? []
       : ends
           .map((i) => nodes[i])
-          .filter((n) => !paintEdges(lat, n).some((e) => colorOf(e) === n.color))
-          .map((n) => cellOf(pattern, n));
-    return { build, notice: { applies: !allMatch, cells: unmatched } };
+          .filter((n) => !paintEdges(n).some((e) => colorOf(e) === n.color))
+          .map((n) => nodeCell(lat, n));
+    return { build, notice: { applies: !allMatch, cells: unmatched }, ...(lat.stripes.length && { sideChanges }) };
   } finally {
     m.sat.dispose();
   }
@@ -155,7 +277,7 @@ async function chooseBuild(pattern: PatternInput, lat: Lattice, backend: Backend
 // onInvalid fires as soon as a pattern is proven invalid, before the slower
 // search for the conflict cells.
 export async function analyze(
-  pattern: PatternInput,
+  pattern: SolverInput,
   backend: Backend,
   deadline: number,
   onInvalid?: (partial: SolveResult) => void,
@@ -168,9 +290,11 @@ export async function analyze(
   if (status === 'unsat') {
     out.verdict = 'invalid';
     onInvalid?.(finish());
-    out.conflictCells = await conflictOf(pattern, lat, backend, deadline);
+    const conflict = await conflictOf(lat, backend, deadline);
+    out.conflictCells = conflict.cells;
+    if (lat.sectioned) out.conflictStripes = conflict.stripes;
   } else if (status === 'sat') {
-    const chosen = await chooseBuild(pattern, lat, backend, deadline);
+    const chosen = await chooseBuild(lat, backend, deadline);
     if (chosen) Object.assign(out, { verdict: 'valid', ...chosen });
   }
   return finish();
