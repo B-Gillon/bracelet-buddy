@@ -21,9 +21,8 @@ export type Side = 'left' | 'right';
 // Why a stripe starts on the side that is not preferred, judged with the stripes
 // before it kept on their chosen sides.
 // 'required': no build then has this row on the preferred side.
-// 'ends': one does, but it loses a painted end half-diamond that the chosen
-// build matches. 'changes': neither; it would take more side changes.
-export type OtherSideReason = 'required' | 'ends' | 'changes';
+// 'changes': one does, but it would take more side changes.
+export type OtherSideReason = 'required' | 'changes';
 
 // 'unresolved' means unknown (a time limit, or the solver could not start).
 // It never means invalid.

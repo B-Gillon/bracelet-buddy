@@ -152,7 +152,7 @@ const sidesOf = (result: SolveResult) =>
 
 const reasonsOf = (result: SolveResult) =>
   (result.build?.sections ?? [])
-    .map((x) => (x.type !== 'stripe' ? '' : x.otherSide ? { required: 'R', ends: 'E', changes: 'C' }[x.otherSide] : '-'))
+    .map((x) => (x.type !== 'stripe' ? '' : x.otherSide ? { required: 'R', changes: 'C' }[x.otherSide] : '-'))
     .join('');
 
 export async function stripeTests(check: Check, run: Run) {
@@ -226,19 +226,22 @@ export async function stripeTests(check: Check, run: Run) {
   const asLeft = await run({ ...either, preferredSide: 'left' });
   check('stripes: left is the default', JSON.stringify(asLeft.build) === JSON.stringify(bands.build));
 
-  // a row moved off the preferred side to match a painted end: the one R knot
-  // after the stripe is painted so that only a right-hand stripe leaves it there
-  let forEnds = '';
-  const ends = block(2, 1, 'R') as Extract<Section, { type: 'diamonds' }>;
-  for (let mask = 0; mask < 64 && !forEnds; mask++) {
-    const paint = [0, 1, 2, 3, 4, 5].map((b) => ((mask >> b) & 1 ? 'B' : 'R'));
-    ends.gap = [[paint[0], paint[1]], [paint[2], paint[3]], [paint[4], paint[5]]];
-    const result = await run(striped(4, [ends, ...stripes('B')]));
-    if (result.verdict === 'valid' && reasonsOf(result) === 'E') {
-      forEnds = replay(striped(4, [ends, ...stripes('B')]), result) || 'ok';
-    }
-  }
-  check('stripes: a row can change side to match an end', forEnds === 'ok', forEnds || 'no such pattern found');
+  // a mixed design: a diagonal section, four white stripe rows, then the same
+  // section turned end for end and top to bottom
+  const grid = (rows: string) => rows.split(' ').map((row) => [...row]);
+  const diagonal = { main: grid('BWPP WPPW PPWB PWBB WBBW BBWP'), gap: grid('BBWPP WWPPW PPPWB PPWBB WWBBW BBBWP BBWPP') };
+  const turned = (g: string[][]) => [...g].reverse().map((row) => [...row].reverse());
+  const design = striped(12, [
+    { type: 'diamonds', ...diagonal },
+    ...stripes('WWWW'),
+    { type: 'diamonds', main: turned(diagonal.main), gap: turned(diagonal.gap) },
+  ]);
+  const mixed = await valid('diagonal, 4 white rows, diagonal turned', { ...design, palette: ['B', 'W', 'P'] });
+  check(
+    'stripes: side changes come before end diamonds',
+    sidesOf(mixed) === 'lrrl' && mixed.sideChanges === 2 && mixed.notice.cells.length === 6,
+    `${sidesOf(mixed)} ${mixed.sideChanges} ${mixed.notice.cells.length}`,
+  );
 
   // a turn forced by the colors, given the rows before, is 'required'
   const forced = await valid('forced turn', striped(2, stripes('RB')));
@@ -285,7 +288,8 @@ export async function stripeTests(check: Check, run: Run) {
   let differ = 0;
   let found = 0;
   let badReason = 0;
-  const seen = { required: 0, ends: 0, changes: 0 };
+  const seen = { required: 0, changes: 0 };
+  let wrongSides = 0;
   for (let t = 0; t < 600; t++) {
     const sections: Section[] = [piece(), ...stripes(random(2) ? 'R' : 'RB'.slice(random(2))), ...(random(2) ? [piece()] : [])];
     const pattern = striped(4, sections);
@@ -297,6 +301,17 @@ export async function stripeTests(check: Check, run: Run) {
     // before it as chosen
     for (const preferredSide of ['left', 'right'] as const) {
       const built = preferredSide === 'left' ? result : await run({ ...pattern, preferredSide });
+      // sides: fewest changes, then preferred earliest, whatever the end paint
+      if (possible) {
+        const at = sections.flatMap((x, i) => (x.type === 'stripe' ? [i] : []));
+        const all = Array.from({ length: 1 << at.length }, (_, m) =>
+          at.map((_, j): Side => ((m >> (at.length - 1 - j)) & 1 ? 'right' : 'left')),
+        ).filter((sides) => bruteMixed(sections, new Map(at.map((s, j) => [s, sides[j]]))));
+        const score = (sides: Side[]) =>
+          `${sides.filter((s, j) => j > 0 && s !== sides[j - 1]).length}${sides.map((s) => (s === preferredSide ? 0 : 1)).join('')}`;
+        const best = all.map((sides) => ({ sides, score: score(sides) })).sort((a, b) => a.score.localeCompare(b.score))[0];
+        if (sidesOf(built) !== best.sides.map((s) => s[0]).join('')) wrongSides++;
+      }
       const earlier = new Map<number, Side>();
       for (const part of built.build?.sections ?? []) {
         if (part.type !== 'stripe') continue;
@@ -310,8 +325,9 @@ export async function stripeTests(check: Check, run: Run) {
       }
     }
   }
+  check('stripes: end paint never decides a side', wrongSides === 0, `${wrongSides} differ`);
   check('stripes: reasons agree with brute force', badReason === 0 && seen.required > 0, `${badReason} wrong, ${seen.required} required`);
-  console.log(`stripes mixed other-side rows: ${seen.required} required, ${seen.ends} for ends, ${seen.changes} to save side changes`);
+  console.log(`stripes mixed other-side rows: ${seen.required} required, ${seen.changes} to save side changes`);
   check('stripes: 600 mixed patterns agree with brute force', differ === 0, `${differ} differ`);
   console.log(`stripes mixed brute force: ${found} valid, ${600 - found} invalid`);
 

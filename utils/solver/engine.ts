@@ -208,38 +208,23 @@ function chooseSides(m: Model, assumed: number[], preferred: Side, deadline: num
 
 // Why each of these stripes is not on the preferred side, with the stripes
 // before it kept on the sides in `sides` (true for right). `hard` keeps the
-// verdict's paint only; `matched` also keeps the end half-diamonds that the
-// chosen build matches. null if the time limit cut it short.
-function otherSideReasons(
-  m: Model,
-  others: number[],
-  sides: boolean[],
-  hard: number[],
-  matched: number[],
-  preferred: Side,
-  deadline: number,
-) {
+// verdict's paint only. null if the time limit cut it short.
+function otherSideReasons(m: Model, others: number[], sides: boolean[], hard: number[], preferred: Side, deadline: number) {
   const reasons = new Map<number, OtherSideReason>();
   for (const i of others) {
     const wanted = preferred === 'right' ? m.side[i] : -m.side[i];
     const earlier = sides.slice(0, i).map((right, j) => (right ? m.side[j] : -m.side[j]));
-    const anyBuild = m.sat.solve([...hard, ...earlier, wanted], deadline);
-    if (anyBuild === 'unknown') return null;
-    if (anyBuild === 'unsat') {
-      reasons.set(i, 'required');
-      continue;
-    }
-    const sameEnds = m.sat.solve([...matched, ...earlier, wanted], deadline);
-    if (sameEnds === 'unknown') return null;
-    reasons.set(i, sameEnds === 'unsat' ? 'ends' : 'changes');
+    const status = m.sat.solve([...hard, ...earlier, wanted], deadline);
+    if (status === 'unknown') return null;
+    reasons.set(i, status === 'unsat' ? 'required' : 'changes');
   }
   return reasons;
 }
 
-// One build. Every verdict cell and stripe is matched, and as many soft
-// half-diamonds as can be added one by one in a fixed order (all of them when
-// some build matches all); then the sides are chosen. null if the time limit cut
-// the choice short.
+// One build. Every verdict cell and stripe is matched. Then the sides are chosen,
+// and then, with the sides fixed, as many soft half-diamonds as can be added one
+// by one in a fixed order (all of them when some such build matches all). null if
+// the time limit cut the choice short.
 async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, deadline: number) {
   const nodes = allNodes(lat);
   const { m, keep } = await switchable(lat, backend, nodes);
@@ -247,11 +232,24 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
     lat.stripes.forEach((stripe, i) => stripeClauses(lat, m, stripe, i).forEach((c) => m.sat.add(c)));
     const ends = nodes.map((_, i) => i).filter((i) => nodes[i].soft);
     const base = keep.filter((_, i) => !nodes[i].soft);
-    let assumed = keep;
+    let fixed = base; // what every build below keeps
+    let everything = keep;
+    let sideChanges = 0;
+    if (lat.stripes.length) {
+      const first = m.sat.solve(base, deadline);
+      if (first === 'unsat') throw new Error('no build for a valid pattern');
+      if (first !== 'sat') return null;
+      const sides = chooseSides(m, base, preferred, deadline);
+      if (!sides) return null;
+      sideChanges = sides.changes;
+      fixed = sides.assumed;
+      everything = [...fixed, ...ends.map((i) => keep[i])];
+    }
+    let assumed = everything;
     let status = m.sat.solve(assumed, deadline);
     const allMatch = status === 'sat';
     if (status === 'unsat') {
-      assumed = base;
+      assumed = fixed;
       for (const i of ends) {
         status = m.sat.solve([...assumed, keep[i]], deadline);
         if (status === 'unknown') return null;
@@ -262,15 +260,6 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
     // the verdict found a build, so 'unsat' here is a fault, not a time limit
     if (status === 'unsat') throw new Error('no build for a valid pattern');
     if (status !== 'sat') return null;
-    let sideChanges = 0;
-    if (lat.stripes.length) {
-      const sides = chooseSides(m, assumed, preferred, deadline);
-      if (!sides) return null;
-      sideChanges = sides.changes;
-      status = m.sat.solve(sides.assumed, deadline);
-      if (status === 'unsat') throw new Error('no build with the chosen sides');
-      if (status !== 'sat') return null;
-    }
     const colorOf = (e: number) => lat.colors[m.x[e].findIndex((v) => m.sat.value(v))];
     const swaps = new Map<string, boolean>();
     for (const [key, v] of m.swap) swaps.set(key, m.sat.value(v));
@@ -303,7 +292,7 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
     // asked last: these solves replace the model that was read above
     const sides = lat.stripes.map((s) => fromRight.get(s.section) === true);
     const others = sides.map((_, i) => i).filter((i) => sides[i] !== (preferred === 'right'));
-    const reasons = otherSideReasons(m, others, sides, base, assumed, preferred, deadline);
+    const reasons = otherSideReasons(m, others, sides, base, preferred, deadline);
     if (!reasons) return null;
     for (const [i, reason] of reasons) {
       const part = sections.find((x) => x.section === lat.stripes[i].section);
