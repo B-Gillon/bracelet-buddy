@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions, Platform } from 'react-native';
 import { PatternConfig, DualGrid } from '../types/pattern';
 import ColorPickerScreen from './ColorPickerScreen';
 import { storageRemove, STORAGE_KEYS } from '../utils/storage';
@@ -216,6 +216,43 @@ export default function BuildScreen({
 
   const GRID_BASE = 40;
   const zoom = manualZoomOverride ?? ZOOM_LEVELS[zoomIdx];
+
+  // Show Me also brings those cells into view, once per highlight: sideways in
+  // the grid, and down the page if they are below the fold. If they are spread
+  // wider than the grid's window, the leftmost one is shown first.
+  const gridScrollRef = useRef<ScrollView>(null);
+  const gridWindowRef = useRef<View>(null);
+  const shownHighlight = useRef<typeof conflictHighlight>(null);
+  const [gridWindowWidth, setGridWindowWidth] = useState(0);
+  useEffect(() => {
+    if (!conflictHighlight || !conflictCells || !gridWindowWidth) return;
+    if (shownHighlight.current === conflictHighlight) return;
+    const timer = setTimeout(() => {
+      shownHighlight.current = conflictHighlight;
+      const D = GRID_BASE * zoom;
+      // Cell centres as PatternGridView lays them out.
+      const centres = conflictHighlight.cells.map(({ grid, row, col }) => {
+        const half = grid === 'main' ? 0.5 : 0;
+        const turnedCol = (grid === 'main' ? config.rows - 1 : config.rows) - row;
+        const [displayRow, displayCol] = orientation === 'horizontal' ? [row, col] : [col, turnedCol];
+        return { x: (displayCol + half) * D, y: (displayRow + half) * D };
+      });
+      const xs = centres.map(c => c.x);
+      const ys = centres.map(c => c.y);
+      const left = Math.min(...xs) - D / 2;
+      const right = Math.max(...xs) + D / 2;
+      const x = right - left <= gridWindowWidth ? (left + right - gridWindowWidth) / 2 : left;
+      gridScrollRef.current?.scrollTo({ x: Math.max(0, x), animated: false });
+
+      // On the web it is the browser page that scrolls, not the ScrollView.
+      if (Platform.OS !== 'web') return;
+      gridWindowRef.current?.measureInWindow((_gx, gridY) => {
+        if (gridY + Math.max(...ys) + D / 2 <= window.innerHeight) return;
+        window.scrollBy(0, gridY + (Math.min(...ys) + Math.max(...ys)) / 2 - window.innerHeight / 2);
+      });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [conflictHighlight, conflictCells, gridWindowWidth, zoom, orientation, config.rows]);
 
   // onLayout alone doesn't reliably refire on web when a sibling above
   // (the grid) changes size and pushes this view without cardRowOuter's
@@ -1028,8 +1065,13 @@ export default function BuildScreen({
                   increaseTitle="Add a column to the left"
                 />
 
-                <View style={s.gridScrollWrapper}>
+                <View
+                  ref={gridWindowRef}
+                  style={s.gridScrollWrapper}
+                  onLayout={e => setGridWindowWidth(e.nativeEvent.layout.width)}
+                >
                   <ScrollView
+                    ref={gridScrollRef}
                     horizontal
                     showsHorizontalScrollIndicator
                     style={s.gridScroll}
