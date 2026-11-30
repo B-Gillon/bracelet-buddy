@@ -4,7 +4,7 @@
 // The solver's format: { start, edges: [{ r, p, q, color }] }. An edge runs
 // from raw row r, position p, to raw row r+1, position q. Raw rows are gap,
 // main, gap, ..., gap; positions are left to right.
-import { KNOTS, pairStarts, tie } from './simulator.mjs';
+import { KNOTS, pairStarts, simulate, tie, tieStripe } from './simulator.mjs';
 
 export class BadBuild extends Error {}
 
@@ -66,4 +66,35 @@ export function toKnots(painting, solved) {
     );
   }
   return { start, rows };
+}
+
+// The same for a pattern with stripes: the solver gives, section by section,
+// the segments of a diamond section or a stripe's side and string order.
+export function toSectionBuild(pattern, solved) {
+  if (!solved || !Array.isArray(solved.start) || !Array.isArray(solved.sections)) throw new BadBuild('no build returned');
+  if (solved.start.length !== pattern.strings) throw new BadBuild(`${solved.start.length} start strings`);
+  if (solved.sections.length !== pattern.sections.length) throw new BadBuild('wrong number of sections');
+  let order = solved.start.slice();
+  const sections = pattern.sections.map((section, i) => {
+    const part = solved.sections[i];
+    if (part.type !== section.type || part.section !== i) throw new BadBuild(`section ${i + 1} is not what was painted`);
+    if (section.type === 'diamonds') {
+      let build;
+      try {
+        build = toKnots(section, { start: order, edges: part.edges });
+      } catch (error) {
+        if (error instanceof BadBuild) throw new BadBuild(`section ${i + 1}: ${error.message}`);
+        throw error;
+      }
+      order = simulate(build).end;
+      return { rows: build.rows };
+    }
+    if (part.side !== 'left' && part.side !== 'right') throw new BadBuild(`section ${i + 1}: stripe has no side`);
+    if (part.before.join() !== order.join()) throw new BadBuild(`section ${i + 1}: strings change before the stripe`);
+    order = tieStripe(order, part.side).out;
+    if (part.after.join() !== order.join()) throw new BadBuild(`section ${i + 1}: wrong string order after the stripe`);
+    if (part.color !== section.color) throw new BadBuild(`section ${i + 1}: stripe reported as another color`);
+    return { side: part.side };
+  });
+  return { start: solved.start.slice(), sections };
 }

@@ -80,8 +80,9 @@ export function selfTest(options, log) {
     classify(painting, { verdict: 'valid', build: null }).outcome,
     classify(painting, { verdict: 'unresolved', reason: 'error' }).outcome,
     classify(painting, { verdict: 'unresolved', reason: 'timeout' }).outcome,
+    classify(painting, { verdict: 'valid', build: solved, notice: { applies: true, cells: [] } }).outcome,
   ];
-  expect('failures are sorted into the four kinds', kinds.join() === 'rejected,bad build,crash,timeout', kinds.join(', '));
+  expect('failures are sorted by kind', kinds.join() === 'rejected,bad build,crash,timeout,wrong claim', kinds.join(', '));
 
   expect('brute force accepts the hand-worked pattern', bruteForce(painting) === true);
   const impossible = { main: painting.main.map((r) => r.slice()), gap: painting.gap.map((r) => r.slice()) };

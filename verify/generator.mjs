@@ -1,6 +1,11 @@
 // Random patterns that can be tied by construction: a random build is tied in
 // the simulator and the result is painted. Everything follows from the seed.
-import { KNOTS, pairStarts, paintedColors, simulate } from './simulator.mjs';
+import { KNOTS, pairStarts, paintedColors, simulate, simulatePattern } from './simulator.mjs';
+
+// Width = knots across a full row, as in the app. Strings = 2 x width; the app
+// and the solver have no odd string counts.
+export const PLAIN_WIDTHS = [2, 3, 4, 5, 7, 9];
+export const STRIPE_WIDTHS = [2, 3, 4, 5];
 
 const COLORS = ['c1', 'c2', 'c3', 'c4', 'c5'];
 const TYPES = Object.keys(KNOTS);
@@ -19,8 +24,8 @@ export function random(seed) {
 }
 
 // maxRows counts knot rows (2 x columns - 1), as Build Center numbers them.
-function size(rng, { minStrings, maxStrings, maxRows }) {
-  const N = rng.int(minStrings / 2, maxStrings / 2);
+function size(rng, { widths, maxRows }) {
+  const N = rng.pick(widths);
   const L = rng.int(1, Math.floor((maxRows + 1) / 2));
   return { N, L };
 }
@@ -57,4 +62,105 @@ export function randomPainting(seed, options) {
   const colors = COLORS.slice(0, rng.int(2, 3));
   const grid = (rows, cols) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => rng.pick(colors)));
   return { seed, strings: 2 * N, columns: L, knotRows: 2 * L - 1, painting: { main: grid(N, L), gap: grid(N + 1, L + 1) } };
+}
+
+const randomKnots = (rng, strings, columns) =>
+  Array.from({ length: 2 * columns - 1 }, (_, t) => pairStarts(strings, t).map(() => rng.pick(TYPES)));
+
+// The order of sections: stripes only, or stripes and diamonds in turn. At most
+// maxRows rows (a diamond section of L columns has 2L-1, a stripe is one).
+function shape(rng, maxRows) {
+  if (rng.int(1, 10) <= 3) return Array.from({ length: rng.int(1, Math.min(8, maxRows)) }, () => 0);
+  for (;;) {
+    const parts = [];
+    let diamonds = rng.int(0, 1) === 1;
+    const count = rng.int(2, 6);
+    for (let i = 0; i < count; i++) {
+      if (diamonds) parts.push(rng.int(1, 3)); // columns
+      else for (let n = rng.int(1, 3); n > 0; n--) parts.push(0); // stripe rows
+      diamonds = !diamonds;
+    }
+    const rows = parts.reduce((sum, L) => sum + (L ? 2 * L - 1 : 1), 0);
+    if (rows <= maxRows && parts.includes(0) && parts.some((L) => L > 0)) return parts;
+  }
+}
+
+// A stripe or mixed pattern tied from a random build: random knots and a random
+// side for every stripe. In about four of ten, every half-diamond that does not
+// decide (seams and ends) is then repainted at random: still tieable.
+// Ties a random build for a shape: random knots and a random side for every
+// stripe. Half-diamonds that do not decide are painted from a string that is
+// there, or with scramble from any painted color: still tieable.
+function tieShape(strings, parts, rng, colors, scramble) {
+  const N = strings / 2;
+  const build = {
+    start: Array.from({ length: strings }, () => rng.pick(colors)),
+    sections: parts.map((L) =>
+      L ? { rows: randomKnots(rng, strings, L) } : { side: rng.pick(['left', 'right']) },
+    ),
+  };
+  const blank = {
+    strings,
+    sections: parts.map((L) =>
+      L
+        ? { type: 'diamonds', main: Array.from({ length: N }, () => Array(L)), gap: Array.from({ length: N + 1 }, () => Array(L + 1)) }
+        : { type: 'stripe' },
+    ),
+  };
+  const { shown, soft } = simulatePattern(blank, build);
+  const pattern = { strings, sections: parts.map((L, i) => ({ type: L ? 'diamonds' : 'stripe', ...shown[i] })) };
+  for (const cell of soft) pattern.sections[cell.section].gap[cell.row][cell.col] = rng.pick(cell.strings);
+  const scrambled = scramble && soft.length > 0;
+  if (scrambled) {
+    const painted = [...paintedColors(pattern)];
+    for (const cell of soft) pattern.sections[cell.section].gap[cell.row][cell.col] = rng.pick(painted);
+  }
+  // Rule: a string may only be a color painted somewhere. A string of any
+  // other color never decides a cell, so it can be any painted color instead.
+  const painted = paintedColors(pattern);
+  const spare = [...painted][0];
+  build.start = build.start.map((c) => (painted.has(c) ? c : spare));
+  return { painting: pattern, build, scrambled };
+}
+
+export const tiedShape = (strings, parts, rng) =>
+  tieShape(strings, parts, rng, COLORS.slice(0, 3), rng.int(0, 1) === 1).painting;
+
+// A stripe or mixed pattern, buildable by definition. In about four of ten, the
+// half-diamonds that do not decide (seams and ends) are repainted at random.
+export function generateStriped(seed, { widths = STRIPE_WIDTHS, maxRows = 20 } = {}) {
+  const rng = random(seed ^ 0x57121be5);
+  const strings = 2 * rng.pick(widths);
+  const parts = shape(rng, maxRows);
+  const colors = COLORS.slice(0, rng.int(2, COLORS.length));
+  const tied = tieShape(strings, parts, rng, colors, rng.int(1, 10) <= 4);
+  return { seed, strings, ...tied, ...describe(tied.painting, tied.build) };
+}
+
+export function describe(pattern, build) {
+  const sides = build ? build.sections.filter((x) => x.side).map((x) => x.side) : [];
+  const kinds = pattern.sections.map((x) => x.type);
+  return {
+    knotRows: pattern.sections.reduce((n, x) => n + (x.type === 'stripe' ? 1 : 2 * x.main[0].length - 1), 0),
+    kind: !kinds.includes('diamonds') ? 'stripes only' : 'mixed',
+    stripes: kinds.filter((k) => k === 'stripe').length,
+    seams: kinds.filter((k, i) => i > 0 && k !== kinds[i - 1]).length,
+    sides,
+    turnBacks: sides.filter((s, i) => i > 0 && s !== sides[i - 1]).length,
+  };
+}
+
+// Every cell and stripe random: may or may not be tieable.
+export function randomStriped(seed, options = {}) {
+  const rng = random(seed ^ 0x0dd5eed5);
+  const base = generateStriped(seed, options);
+  const colors = COLORS.slice(0, rng.int(2, 3));
+  const line = (row) => row.map(() => rng.pick(colors));
+  const painting = {
+    strings: base.strings,
+    sections: base.painting.sections.map((x) =>
+      x.type === 'stripe' ? { type: 'stripe', color: rng.pick(colors) } : { type: 'diamonds', main: x.main.map(line), gap: x.gap.map(line) },
+    ),
+  };
+  return { seed, strings: base.strings, painting, ...describe(painting) };
 }
