@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Theme } from '../constants/theme';
 import { listPatterns, deletePattern, SavedPatternSummary, formatPatternNumber } from '../utils/patterns';
+import { sizeLabel } from '../utils/stripeSections';
 import { storageRemove, STORAGE_KEYS } from '../utils/storage';
 import PatternThumbnail from '../components/PatternThumbnail';
 
@@ -129,7 +130,7 @@ export default function MyDesignsScreen({
               <Text style={s.cardNumber}>#{formatPatternNumber(p.displayNumber)}</Text>
             </View>
             <View style={s.cardMidRow}>
-              <Text style={s.cardMetaTxt}>{p.cols} x {p.rows}</Text>
+              <Text style={s.cardMetaTxt}>{sizeLabel(p.cols, p.rows, p.stripes)}</Text>
               <Text style={s.cardMetaTxt}>{p.colorCount} colors</Text>
             </View>
             <Text style={s.cardUpdated}>Updated {new Date(p.updatedAt).toLocaleDateString()}</Text>
@@ -168,7 +169,7 @@ export default function MyDesignsScreen({
                   {previewPattern.name}
                 </Text>
                 <Text style={s.modalMeta}>
-                  {previewPattern.cols} x {previewPattern.rows} - Updated{' '}
+                  {sizeLabel(previewPattern.cols, previewPattern.rows, previewPattern.stripes)} - Updated{' '}
                   {new Date(previewPattern.updatedAt).toLocaleDateString()}
                 </Text>
 

@@ -87,11 +87,10 @@ export default function BuildScreen({
   const [showColorPicker, setShowColorPicker]   = useState(false);
   const [manualZoomOverride, setManualZoomOverride] = useState<number | null>(null);
   const [gridViewportWidth, setGridViewportWidth] = useState(0);
-  // Whether the grid is held to the space available, so a long pattern scrolls.
-  // Not on a narrow window in vertical orientation: the sidebar beside the grid
-  // leaves no room there, and the grid would be squeezed out of sight.
+  // On a narrow window in vertical orientation there is no room for the sidebar
+  // beside the grid, so Design Controls go below it.
   const { width: windowWidth } = useWindowDimensions();
-  const gridCanScroll = orientation === 'horizontal' || windowWidth >= 600;
+  const stackSidebar = orientation === 'vertical' && windowWidth < 600;
   const [showStartOverConfirm, setShowStartOverConfirm] = useState(false);
   const [showCheckPatternModal, setShowCheckPatternModal] = useState(false);
   const [checkPatternResult, setCheckPatternResult] = useState<FeasibilityResult | null>(null);
@@ -922,16 +921,18 @@ export default function BuildScreen({
   // (colors, rectangle selector tools), which is a known, flagged-for-later
   // consolidation once vertical mode gets its own redesign pass.
   const sidebar = (
-    <View style={s.sidebar}>
+    <View style={[s.sidebar, stackSidebar && s.sidebarStacked]}>
       <View style={s.sidebarHeaderRow}>
         <Text style={s.groupLabel}>DESIGN CONTROLS</Text>
-        <TouchableOpacity
-          style={s.sidebarCollapseBtn}
-          onPress={() => setSidebarCollapsed(true)}
-          {...({ title: 'Hide these controls to see more of your bracelet.' } as any)}
-        >
-          <Text style={s.sidebarCollapseBtnTxt}>{'▶'}</Text>
-        </TouchableOpacity>
+        {!stackSidebar && (
+          <TouchableOpacity
+            style={s.sidebarCollapseBtn}
+            onPress={() => setSidebarCollapsed(true)}
+            {...({ title: 'Hide these controls to see more of your bracelet.' } as any)}
+          >
+            <Text style={s.sidebarCollapseBtnTxt}>{'▶'}</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <View style={s.colorsRow}>
@@ -1098,7 +1099,7 @@ export default function BuildScreen({
         >
           {header}
 
-          <View style={orientation === 'horizontal' ? s.bodyColumn : s.bodyRow}>
+          <View style={orientation === 'horizontal' || stackSidebar ? s.bodyColumn : s.bodyRow}>
             <TouchableOpacity
               style={s.diagramToggleBtn}
               onPress={() => setShowDiagramPreview(v => !v)}
@@ -1112,7 +1113,7 @@ export default function BuildScreen({
               <BuildPreview dualGrid={dualGrid} palette={palette} />
             ) : (
             <>
-            <View style={[s.gridArea, gridCanScroll && s.gridAreaScroll]} onLayout={e => setGridViewportWidth(e.nativeEvent.layout.width)}>
+            <View style={s.gridArea} onLayout={e => setGridViewportWidth(e.nativeEvent.layout.width)}>
               <GridEdgeControls
                 axis="row"
                 onDecrease={removeRowTop}
@@ -1121,7 +1122,7 @@ export default function BuildScreen({
                 increaseTitle="Add a row to the top"
               />
 
-              <View style={[s.gridWithSideEdges, gridCanScroll && s.gridWithSideEdgesScroll]}>
+              <View style={s.gridWithSideEdges}>
                 <GridEdgeControls
                   axis="column"
                   onDecrease={removeColumnLeft}
@@ -1194,7 +1195,7 @@ export default function BuildScreen({
 
             {orientation === 'horizontal'
               ? cardRow
-              : (sidebarCollapsed ? collapsedSidebarToggle : sidebar)}
+              : (sidebarCollapsed && !stackSidebar ? collapsedSidebarToggle : sidebar)}
             </>
             )}
           </View>
@@ -1277,18 +1278,17 @@ function makeStyles(theme: Theme) {
     bodyColumn:         { flexDirection: 'column', flex: 1 },
     cardRowOuter:       { flex: 1, backgroundColor: theme.panelBackground, paddingVertical: 18, paddingHorizontal: 24 },
     cardRow:            { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
-    gridArea:           { flex: 1, alignItems: 'center', paddingVertical: 16, backgroundColor: theme.surface },
-    gridAreaScroll:     { minWidth: 0 },
+    gridArea:           { flex: 1, minWidth: 0, alignItems: 'center', paddingVertical: 16, backgroundColor: theme.surface },
     diagramToggleBtn:   {
       alignSelf: 'flex-start', marginLeft: 16, marginTop: 8, marginBottom: 4,
       paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: theme.purple,
     },
     diagramToggleBtnTxt: { fontSize: 12, fontWeight: '700', color: theme.textOnPurple },
-    gridWithSideEdges:  { flexDirection: 'row', alignItems: 'center' },
-    // Keeps a long pattern inside the window, so its ScrollView scrolls to both
-    // ends instead of overflowing past them.
-    gridWithSideEdgesScroll: { maxWidth: '100%' },
+    // maxWidth keeps a long pattern inside the window, so its ScrollView scrolls
+    // to both ends instead of overflowing past them.
+    gridWithSideEdges:  { flexDirection: 'row', alignItems: 'center', maxWidth: '100%' },
     sidebar:            { width: 240, borderLeftWidth: 1, borderLeftColor: theme.border, paddingHorizontal: 16, paddingVertical: 16, gap: 14 },
+    sidebarStacked:     { width: '100%', borderLeftWidth: 0, borderTopWidth: 1, borderTopColor: theme.border },
     sidebarHeaderRow:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     sidebarCollapseBtn: { paddingVertical: 4, paddingHorizontal: 8, borderRadius: 6, backgroundColor: theme.purpleTint },
     sidebarCollapseBtnTxt: { fontSize: 11, color: theme.purple, fontWeight: '700' },

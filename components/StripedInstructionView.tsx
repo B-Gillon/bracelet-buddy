@@ -11,9 +11,11 @@ import KnotLegend from './KnotLegend';
 // Build Center's diagram for a pattern with stripe rows. Knot rows look like
 // BuildInstructionViewV2's. A stripe row is one numbered row: a bar in the
 // leading string's color with arrows showing which way it travels, over the
-// strings moving one place the other way. A row's message sits above it.
+// strings moving one place the other way. A row's message sits above it and,
+// like the row numbers, stays put when the diagram scrolls sideways.
 
 const MESSAGE_SPACE = 52;
+const MESSAGE_WIDTH = 220; // room for a message in two lines, however narrow the diagram
 // a block arrow pointing right, centered on the origin
 const CHEVRON = '15,0 2,-11 2,-5.5 -15,-5.5 -15,5.5 2,5.5 2,11';
 
@@ -52,6 +54,9 @@ export default function StripedInstructionView({
     y += g.rowHeight;
   }
   const height = y + TOP_PAD;
+  // messages are centered on the part of the diagram that is in view
+  const inView = available == null ? width : Math.min(width, available - g.marginWidth);
+  const messageLeft = g.marginWidth + (inView - MESSAGE_WIDTH) / 2;
 
   const px = (x: number) => g.sidePad + x * g.spacing;
   const py = (p: Point) =>
@@ -78,7 +83,7 @@ export default function StripedInstructionView({
         ))}
       </View>
       {rows.some(r => r.kind === 'knots') && <KnotLegend />}
-      <View style={s.container}>
+      <View style={[s.container, isPhone && s.containerPhone]}>
         <View style={[s.marginCol, { height, width: g.marginWidth }]}>
           {rows.map((_, i) => {
             const index = i + 1;
@@ -218,29 +223,32 @@ export default function StripedInstructionView({
               )}
             </Svg>
 
-            {rows.map((row, i) =>
-              row.kind === 'stripe' && row.message ? (
-                <View
-                  key={`message-${i}`}
-                  style={{
-                    position: 'absolute', left: 0, right: 0, top: tops[i] - MESSAGE_SPACE,
-                    height: MESSAGE_SPACE, alignItems: 'center', justifyContent: 'center',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12, lineHeight: 16, textAlign: 'center', color: theme.textMuted,
-                      backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border,
-                      borderRadius: 8, paddingVertical: 4, paddingHorizontal: 8,
-                    }}
-                  >
-                    {row.message}
-                  </Text>
-                </View>
-              ) : null
-            )}
           </View>
         </ScrollView>
+
+        {/* outside the scrolling area, so a message stays in view */}
+        {rows.map((row, i) =>
+          row.kind === 'stripe' && row.message ? (
+            <View
+              key={`message-${i}`}
+              style={{
+                position: 'absolute', left: messageLeft, width: MESSAGE_WIDTH, top: tops[i] - MESSAGE_SPACE,
+                height: MESSAGE_SPACE, alignItems: 'center', justifyContent: 'center',
+                pointerEvents: 'none',
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 12, lineHeight: 16, textAlign: 'center', color: theme.textMuted,
+                  backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border,
+                  borderRadius: 8, paddingVertical: 4, paddingHorizontal: 8,
+                }}
+              >
+                {row.message}
+              </Text>
+            </View>
+          ) : null
+        )}
       </View>
     </View>
   );

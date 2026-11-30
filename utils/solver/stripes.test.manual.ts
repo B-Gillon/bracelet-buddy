@@ -5,7 +5,7 @@ import type { DualGrid } from '../../types/pattern';
 import {
   carryOver, decideSnapshot, patternFingerprint, readSnapshot, snapshotGrid as paintedAs, snapshotOf, snapshotResult,
 } from '../buildSnapshot';
-import { stripeMessages, toSolverGrids, toStoredCells, unpaintedCount } from '../stripeSections';
+import { sizeLabel, stripeMessages, toSolverGrids, toStoredCells, unpaintedCount } from '../stripeSections';
 import { clampStripes, normalizeStripes, shiftStripes, stripesField } from '../stripes';
 import { checkBuildability } from './checkBuildability';
 import { rawRows } from './lattice';
@@ -419,6 +419,11 @@ export async function stripeTests(check: Check, run: Run) {
   repainted.stripes![0].color = 'B';
   check('snapshot: fingerprint follows the painting', patternFingerprint(snapshotGrid(edited)) === print && patternFingerprint(repainted) !== print);
   await keptBuilds(check, run);
+
+  // a pattern that is all stripes has no length in diamonds to show
+  const single = [{ after: 0, color: 'R' }];
+  check('size label: diamonds', sizeLabel(40, 6) === '40 x 6' && sizeLabel(40, 6, single) === '40 x 6');
+  check('size label: stripes only', sizeLabel(0, 6, [...single, ...single]) === '2 stripes x 6' && sizeLabel(0, 6, single) === '1 stripe x 6');
 
   await goldenStripes(check, valid);
 }

@@ -32,8 +32,10 @@ import KnotLegend from './KnotLegend';
 //
 // This component draws what it is given in `diagram`; it runs no checker.
 //
-// PHONES: below PHONE_WIDTH the whole diagram is narrowed to fit the screen
-// instead of scrolling sideways. Wider screens are drawn as before.
+// PHONES: below PHONE_WIDTH the diagram is narrowed toward the screen width,
+// but knots never get closer than PHONE_MIN_SPACING, so the arrows stay
+// readable. A wider pattern scrolls sideways while the row numbers and done
+// toggles stay put. Wider screens are drawn as before.
 //
 // A gap row's own recurring edge positions (NOT the boundary) are a
 // different thing entirely - a derived pass-through, not a certainty (see
@@ -53,6 +55,7 @@ const SIDE_PAD = 30;
 export const PHONE_WIDTH = 600;
 const PHONE_MARGIN_WIDTH = 80;
 const PHONE_MIN_ROW_HEIGHT = 34; // keeps the row label and done toggle apart
+const PHONE_MIN_SPACING = 28; // keeps the knot arrows readable
 const ARROW_LEN = 30;
 const ARROW_HEAD_LEN = 13;
 const ARROW_SHAFT_HALF_WIDTH = 5.5;
@@ -65,14 +68,12 @@ const ARROW_HEAD_HALF_WIDTH = 11;
 const UNCONFIRMED_COLOR = '#8a8a94';
 
 // All sizes that depend on how much room there is. `scale` is 1 except on a
-// phone-width screen with a pattern too wide to fit at full size.
+// phone-width screen with a pattern too wide to draw at full size.
 export function geometry(available: number | null, knotCount: number) {
   let spacing = KNOT_SPACING;
   if (available != null && knotCount > 0) {
     const room = available - PHONE_MARGIN_WIDTH;
-    spacing = Math.min(KNOT_SPACING, room / (knotCount + 1));
-    if (spacing < 16) spacing = (room - 16) / knotCount;
-    spacing = Math.max(1, spacing);
+    spacing = Math.max(PHONE_MIN_SPACING, Math.min(KNOT_SPACING, room / (knotCount + 1)));
   }
   const scale = spacing / KNOT_SPACING;
   const sidePad = available == null ? SIDE_PAD : Math.max(8, spacing / 2);
@@ -315,7 +316,7 @@ export default function BuildInstructionView({
         </View>
       )}
       {!hideHeader && <KnotLegend />}
-      <View style={s.container}>
+      <View style={[s.container, isPhone && s.containerPhone]}>
         <View style={[s.marginCol, { height: totalHeight, width: g.marginWidth }]}>
           {rows.map((row, i) => {
             const isDone = doneSet.has(row.index);
@@ -492,6 +493,7 @@ export function makeStyles(theme: Theme) {
   return StyleSheet.create({
     outer: { width: '100%', alignItems: 'center' },
     container: { flexDirection: 'row' },
+    containerPhone: { maxWidth: '100%' },
 
     tallyRow: {
       flexDirection: 'row',
@@ -518,7 +520,7 @@ export function makeStyles(theme: Theme) {
     },
     tallyCount: { fontSize: 13, fontWeight: '600', color: theme.textMuted },
 
-    marginCol: { width: MARGIN_WIDTH, position: 'relative' },
+    marginCol: { width: MARGIN_WIDTH, position: 'relative', flexShrink: 0 },
     marginRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
     marginRowTxt: { fontSize: 13, fontWeight: '700', color: theme.textMuted },
     marginRowTxtDone: { color: theme.success },
@@ -536,7 +538,7 @@ export function makeStyles(theme: Theme) {
     doneToggleLocked: { opacity: 0.6 },
     doneToggleCheck: { fontSize: 13, fontWeight: '700', color: '#fff' },
 
-    diagramScroll: { flexGrow: 0 },
+    diagramScroll: { flexGrow: 0, flexShrink: 1, minWidth: 0 },
 
     // A fixed white ring + dark halo shadow, rather than a theme- or
     // swatch-derived border - the same fix used for swatch selection

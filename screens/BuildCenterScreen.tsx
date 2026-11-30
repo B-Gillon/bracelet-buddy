@@ -20,7 +20,7 @@ import KnotLegend from '../components/KnotLegend';
 import { stripedDiagram } from '../utils/stripedDiagram';
 import { NO_BUILD, toDiagramData } from '../utils/solver/diagram';
 import type { CellRef, UnresolvedReason } from '../utils/solver/types';
-import { hasStripes, unpaintedCount } from '../utils/stripeSections';
+import { hasStripes, sizeLabel, unpaintedCount } from '../utils/stripeSections';
 import { useBuildSnapshot } from '../hooks/useBuildSnapshot';
 import { useProfile } from '../context/ProfileContext';
 // TEMPORARY comparison switch (?solver=old) - remove after testing is approved.
@@ -77,19 +77,22 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   return false;
 }
 
+// Added to the messages below for patterns that have Practice Tracing, which
+// those with stripe rows don't.
+const TRACE_OFFER = ' You can practice tracing it below.';
 // What to say when a pattern couldn't be checked, by why it couldn't.
 const UNRESOLVED_MESSAGES: Record<UnresolvedReason, { title: string; text: string }> = {
   load: {
     title: "We Couldn't Load the Pattern Checker",
-    text: "We couldn't start the checker, so we can't say whether this pattern can be tied. Check your connection and open it again. You can practice tracing it below.",
+    text: "We couldn't start the checker, so we can't say whether this pattern can be tied. Check your connection and open it again.",
   },
   timeout: {
     title: "This Pattern Couldn't Be Checked in Time",
-    text: "Checking took too long, so we can't say whether this pattern can be tied. It may still be buildable. You can practice tracing it below.",
+    text: "Checking took too long, so we can't say whether this pattern can be tied. It may still be buildable.",
   },
   error: {
     title: 'Something Went Wrong While Checking',
-    text: "The checker stopped unexpectedly, so we can't say whether this pattern can be tied. Opening it again may help. You can practice tracing it below.",
+    text: "The checker stopped unexpectedly, so we can't say whether this pattern can be tied. Opening it again may help.",
   },
 };
 
@@ -419,7 +422,7 @@ export default function BuildCenterScreen({
           <>
             <Text style={s.title}>{detailConfig.name}</Text>
             <Text style={s.subtitle}>
-              {detailConfig.cols} x {detailConfig.rows} - {detailConfig.colorCount} colors
+              {sizeLabel(detailConfig.cols, detailConfig.rows, shownGrid?.stripes)} - {detailConfig.colorCount} colors
             </Text>
 
             {/* TEMPORARY (?solver=old): the old checker's family label. */}
@@ -492,7 +495,10 @@ export default function BuildCenterScreen({
                 ) : (
                   <View style={s.blockedWrapper}>
                     <Text style={s.blockedTitle}>{UNRESOLVED_MESSAGES[result?.reason ?? 'error'].title}</Text>
-                    <Text style={s.blockedText}>{UNRESOLVED_MESSAGES[result?.reason ?? 'error'].text}</Text>
+                    <Text style={s.blockedText}>
+                      {UNRESOLVED_MESSAGES[result?.reason ?? 'error'].text}
+                      {striped ? '' : TRACE_OFFER}
+                    </Text>
                   </View>
                 )
               ) : status === 'invalid' ? (
@@ -551,7 +557,7 @@ export default function BuildCenterScreen({
                     <>
                       <View style={s.notice}>
                         <Text style={s.blockedText}>
-                          This pattern can be tied. Stripe rows aren't drawn in the diagram yet.
+                          This pattern can be tied.
                         </Text>
                       </View>
                       {stripedRows && (
@@ -716,7 +722,7 @@ export default function BuildCenterScreen({
               <Text style={s.cardName} numberOfLines={1}>{p.name}</Text>
               <Text style={s.cardNumber}>#{formatPatternNumber(p.displayNumber)}</Text>
             </View>
-            <Text style={s.cardMetaTxt}>{p.cols} x {p.rows}</Text>
+            <Text style={s.cardMetaTxt}>{sizeLabel(p.cols, p.rows, p.stripes)}</Text>
           </TouchableOpacity>
         ))}
       </View>
