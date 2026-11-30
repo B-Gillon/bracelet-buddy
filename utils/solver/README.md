@@ -30,8 +30,11 @@ order: diamond sections (`main`, `gap`, as above) and single stripe rows
 - In a stripe, the string at the left or right edge knots across all the others
   and finishes on the other side; the others move one place toward the side it
   left. It must have the stripe's color. The solver picks the side.
-- Each diamond section has its own two flat ends, with the same rules as the
-  ends of a plain pattern. Two diamond sections may not touch.
+- Each diamond section has its own two flat ends. Two diamond sections may not
+  touch.
+- Where an end meets a stripe (a seam), no half-diamond decides the verdict, not
+  even the top and bottom ones: they only count toward the notice. The two ends
+  of the whole bracelet follow the rules of a plain pattern.
 - Among valid builds: painted end half-diamonds first (as below), then the fewest
   side changes from one stripe to the next, then 'left' at the earliest stripe.
 - `build.sections` lists each section; `conflictStripes` and `sideChanges` are

@@ -48,7 +48,10 @@ function replay(pattern: StripedInput, result: SolveResult): string {
     if (cut(0).join() !== strings.map((x) => x.color).join()) return `section ${s} entry`;
     const half = (r: number, order: { color: string }[]) =>
       rows[r][0] === order[0].color && rows[r][n] === order[2 * n - 1].color;
-    if (!half(0, strings)) return `section ${s} first end`;
+    // next to a stripe, an end's top and bottom half-diamonds are not binding
+    const seamBefore = pattern.sections[s - 1]?.type === 'stripe';
+    const seamAfter = pattern.sections[s + 1]?.type === 'stripe';
+    if (!seamBefore && !half(0, strings)) return `section ${s} first end`;
     for (let r = 1; r < rows.length - 1; r++) {
       const isMain = r % 2 === 1;
       const next = [...strings];
@@ -65,7 +68,7 @@ function replay(pattern: StripedInput, result: SolveResult): string {
       if (cut(r).join() !== strings.map((x) => x.color).join()) return `section ${s} row ${r} order`;
       if (!isMain && !half(r, strings)) return `section ${s} row ${r} half-diamond`;
     }
-    if (!half(rows.length - 1, strings)) return `section ${s} last end`;
+    if (!seamAfter && !half(rows.length - 1, strings)) return `section ${s} last end`;
     if (color.size !== part.edges.length) return `section ${s} edges`;
   }
   const changes = sides.filter((side, i) => i > 0 && side !== sides[i - 1]).length;
@@ -95,7 +98,7 @@ function bruteForce(strings: number, rows: string) {
 }
 
 // Any start, any knot choices, any sides: can the sections be tied on 4 strings?
-// End middle half-diamonds are not looked at.
+// End middle half-diamonds are not looked at, nor anything in an end at a seam.
 function bruteMixed(sections: Section[]): boolean {
   const go = (i: number, strings: string[]): boolean => {
     if (i === sections.length) return true;
@@ -107,7 +110,9 @@ function bruteMixed(sections: Section[]): boolean {
       );
     }
     const rows = rawRows(section) as string[][];
-    const edges = (r: number, s: string[]) => rows[r][0] === s[0] && rows[r][2] === s[3];
+    const seam = (r: number) =>
+      (r === 0 && sections[i - 1]?.type === 'stripe') || (r === rows.length - 1 && sections[i + 1]?.type === 'stripe');
+    const edges = (r: number, s: string[]) => seam(r) || (rows[r][0] === s[0] && rows[r][2] === s[3]);
     const tie = (r: number, p: number, s: string[]): boolean => {
       if (r === rows.length - 1) return edges(r, s) && go(i + 1, s);
       const isMain = r % 2 === 1;
@@ -178,18 +183,28 @@ export async function stripeTests(check: Check, run: Run) {
 
   // diamonds and stripes together
   await valid('between diamond sections', striped(4, [block(2, 2, 'R'), ...stripes('RR'), block(2, 2, 'R')]));
-  // a leader finishes on an edge, so the next section's end half-diamond there
-  // is that string
-  const after = await run(striped(4, [...stripes('B'), block(2, 1, 'R')]));
-  check('stripes: section after a stripe needs its color at that edge', after.verdict === 'invalid', after.verdict);
+  // seams: the half-diamonds next to a stripe never decide the verdict
+  const after = striped(4, [...stripes('B'), block(2, 1, 'R')]);
+  const seamed = await valid('stripe color need not be painted at the seam', after);
+  check('stripes: unmatched seam corner gives a notice', seamed.notice.applies && seamed.notice.cells.some((c) => c.section === 1));
   const corner = block(2, 1, 'R') as Extract<Section, { type: 'diamonds' }>;
   corner.gap[0][0] = 'B'; // the right-hand half-diamond of the first end
-  const fixed = await valid('corner half-diamond in the stripe color', striped(4, [...stripes('B'), corner]));
-  check('stripes: it is led from the left', sidesOf(fixed) === 'l');
-  // the flat ends bind the top and bottom half-diamonds, so only R is at an edge
-  const hidden = await run(striped(4, [block(2, 2, 'R'), ...stripes('B')]));
-  check('stripes: a section end keeps B from the edge', hidden.verdict === 'invalid', hidden.verdict);
-  check('stripes: conflict names the stripe and cells', hidden.conflictStripes?.join() === '1' && hidden.conflictCells.some((c) => c.section === 0));
+  const matched = await valid('seam corner painted in the stripe color', striped(4, [...stripes('B'), corner]));
+  check('stripes: a matching seam corner needs no notice', !matched.notice.applies && sidesOf(matched) === 'l');
+  await valid('section end before a stripe', striped(4, [block(2, 2, 'R'), ...stripes('B')]));
+  // the same two corners bind at the end of the bracelet but not at a seam:
+  // two R knots, a B stripe, a G corner and a Y corner need five of four strings
+  const twoCorners = block(2, 1, 'R') as Extract<Section, { type: 'diamonds' }>;
+  twoCorners.gap[0][1] = 'G';
+  twoCorners.gap[2][1] = 'Y';
+  const bound = await run(striped(4, [...stripes('B'), twoCorners]));
+  check('stripes: corners at the end of the bracelet bind', bound.verdict === 'invalid', bound.verdict);
+  const free = await run(striped(4, [twoCorners, ...stripes('B')]));
+  check('stripes: the same corners at a seam do not', free.verdict === 'valid' && free.notice.applies, free.verdict);
+  // three colors in a row need three strings that the knots do not
+  const crowded = await run(striped(4, [block(2, 1, 'R'), ...stripes('BGY')]));
+  check('stripes: not enough spare strings is invalid', crowded.verdict === 'invalid', crowded.verdict);
+  check('stripes: conflict names stripes and cells', (crowded.conflictStripes?.length ?? 0) > 0 && crowded.conflictCells.some((c) => c.section === 0));
 
   // diamonds and stripes against brute force (verdict only)
   const cell = () => (random(5) ? 'R' : 'B');

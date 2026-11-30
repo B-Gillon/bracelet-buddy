@@ -3,9 +3,11 @@
 // prototypes/ortools/lattice.py and checker.py.
 import type { Cell, CellRef, Grids, SolverInput } from './types';
 
-// end: in an end column of its section. middle: an end node that is not a top or
-// bottom half-diamond, so it never decides the verdict.
-export type Node = { s: number; r: number; p: number; color: string; end: boolean; middle: boolean; inc: number[]; out: number[] };
+// end: in an end column of its section. soft: never decides the verdict; its
+// paint only counts toward the notice. That is every end node except the top and
+// bottom half-diamonds of the two ends of the whole bracelet (where a section
+// meets a stripe, those are soft too).
+export type Node = { s: number; r: number; p: number; color: string; end: boolean; soft: boolean; inc: number[]; out: number[] };
 
 export type DiamondPart = {
   type: 'diamonds';
@@ -28,7 +30,7 @@ export type Lattice = {
   links: [number, number][]; // pairs that are the same string, across sections
   knots: Node[];
   passthrough: Node[];
-  boundary: Node[]; // the end columns, including the ignored middle diamonds
+  boundary: Node[]; // the end columns, including the soft nodes
   colors: string[];
 };
 
@@ -63,7 +65,8 @@ export function isUnfinished(input: SolverInput | Grids | { sections: SectionLis
 }
 type SectionList = Extract<SolverInput, { sections: unknown }>['sections'];
 
-function diamondSection(grids: Grids, section: number, offset: number) {
+// seamBefore, seamAfter: a stripe is next to the first or last end
+function diamondSection(grids: Grids, section: number, offset: number, seamBefore = false, seamAfter = false) {
   const raw = rawRows(grids);
   if (raw.some((row) => row.some((c) => c == null))) throw new Error('pattern has unpainted cells');
   const rows = raw as string[][];
@@ -71,7 +74,8 @@ function diamondSection(grids: Grids, section: number, offset: number) {
   const nodes: Node[][] = rows.map((row, r) =>
     row.map((color, p) => {
       const end = r === 0 || r === last;
-      return { s: section, r, p, color, end, middle: end && p > 0 && p < row.length - 1, inc: [], out: [] };
+      const seam = r === 0 ? seamBefore : seamAfter;
+      return { s: section, r, p, color, end, soft: end && (seam || (p > 0 && p < row.length - 1)), inc: [], out: [] };
     }),
   );
   const edges: DiamondPart['edges'] = [];
@@ -132,7 +136,9 @@ export function buildLattice(input: SolverInput): Lattice {
         main.every((row) => row.length === length) && gap.every((row) => row.length === length + 1);
       if (!fits) throw new Error(`section ${s} does not fit ${strings} strings`);
     }
-    const { part, nodes } = diamondSection(section, s, lat.segments);
+    const seamBefore = sections[s - 1]?.type === 'stripe';
+    const seamAfter = sections[s + 1]?.type === 'stripe';
+    const { part, nodes } = diamondSection(section, s, lat.segments, seamBefore, seamAfter);
     lat.segments += part.edges.length;
     const entry = part.cuts[0];
     if (!state) lat.start = entry;
@@ -198,7 +204,8 @@ export function checkBuild(
     const halfDiamonds = (r: number) => {
       if (rows[r][0] !== strings[0] || rows[r][n] !== strings[2 * n - 1]) fail(`half-diamond in raw row ${r}`);
     };
-    halfDiamonds(0);
+    const i = lat.parts.indexOf(part);
+    if (lat.parts[i - 1]?.type !== 'stripe') halfDiamonds(0);
     for (let r = 1; r < rows.length - 1; r++) {
       const isMain = r % 2 === 1;
       for (let p = isMain ? 0 : 1; p < n; p++) {
@@ -213,6 +220,6 @@ export function checkBuild(
       }
       if (!isMain) halfDiamonds(r);
     }
-    halfDiamonds(rows.length - 1);
+    if (lat.parts[i + 1]?.type !== 'stripe') halfDiamonds(rows.length - 1);
   }
 }

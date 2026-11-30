@@ -79,8 +79,8 @@ const stripeClauses = (lat: Lattice, m: Model, stripe: StripePart, i: number) =>
 
 const inOrder = (nodes: Node[]) => nodes.sort((a, b) => a.s - b.s || a.r - b.r || a.p - b.p);
 const allNodes = (lat: Lattice) => inOrder([...lat.knots, ...lat.passthrough, ...lat.boundary]);
-// The nodes that decide the verdict: all but the end middle half-diamonds.
-const verdictNodes = (lat: Lattice) => allNodes(lat).filter((n) => !n.middle);
+// The nodes that decide the verdict: all but the soft ones (see lattice.ts).
+const verdictNodes = (lat: Lattice) => allNodes(lat).filter((n) => !n.soft);
 
 // Paint as switchable assumptions: keep[i] true enforces node i's color.
 async function switchable(lat: Lattice, backend: Backend, nodes: Node[]) {
@@ -204,7 +204,7 @@ function chooseSides(m: Model, assumed: number[], deadline: number) {
   return { assumed: fixed, changes: low };
 }
 
-// One build. Every verdict cell and stripe is matched, and as many end middle
+// One build. Every verdict cell and stripe is matched, and as many soft
 // half-diamonds as can be added one by one in a fixed order (all of them when
 // some build matches all); then the sides are chosen. null if the time limit cut
 // the choice short.
@@ -213,8 +213,8 @@ async function chooseBuild(lat: Lattice, backend: Backend, deadline: number) {
   const { m, keep } = await switchable(lat, backend, nodes);
   try {
     lat.stripes.forEach((stripe, i) => stripeClauses(lat, m, stripe, i).forEach((c) => m.sat.add(c)));
-    const ends = nodes.map((_, i) => i).filter((i) => nodes[i].middle);
-    const base = keep.filter((_, i) => !nodes[i].middle);
+    const ends = nodes.map((_, i) => i).filter((i) => nodes[i].soft);
+    const base = keep.filter((_, i) => !nodes[i].soft);
     let assumed = keep;
     let status = m.sat.solve(assumed, deadline);
     const allMatch = status === 'sat';
