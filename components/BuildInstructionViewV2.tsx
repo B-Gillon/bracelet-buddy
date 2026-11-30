@@ -134,7 +134,7 @@ export default function BuildInstructionView({
   // technique still drives arrow direction, just always via its computed
   // default now that the manual override button is gone.
   onSetRowTechnique?: (rowIndex: number, technique: RowTechnique | null) => void;
-  // Suppresses the tally/legend text above the diagram - used when this
+  // Suppresses the tally text above the diagram - used when this
   // component sits side-by-side with another diagram that doesn't have
   // that header (the Practice Tracing split view), so both diagrams'
   // Row 1 lines up at the same vertical position instead of one being
@@ -328,13 +328,6 @@ export default function BuildInstructionView({
           ))}
         </View>
       )}
-      {!hideHeader && (
-        <View style={s.legendRow}>
-          <View style={s.legendDash} />
-          <Text style={[s.legendTxt, isPhone && s.legendTxtPhone]}>dashed = a second string ties in here too, exact color not shown</Text>
-        </View>
-      )}
-
       <View style={s.container}>
         <View style={[s.marginCol, { height: totalHeight, width: g.marginWidth }]}>
           {rows.map((row, i) => {
@@ -524,7 +517,6 @@ function makeStyles(theme: Theme) {
       marginBottom: 20,
       paddingHorizontal: 16,
     },
-    legendTxtPhone: { flexShrink: 1 },
     tallyLabel: { fontSize: 13, fontWeight: '700', color: theme.text },
     tallyChip: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     tallyDot: {
@@ -540,16 +532,6 @@ function makeStyles(theme: Theme) {
       elevation: 3,
     },
     tallyCount: { fontSize: 13, fontWeight: '600', color: theme.textMuted },
-
-    legendRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginBottom: 16 },
-    legendDash: {
-      width: 22,
-      height: 0,
-      borderTopWidth: 2,
-      borderStyle: 'dashed',
-      borderColor: '#8a8a94',
-    },
-    legendTxt: { fontSize: 11, color: theme.textFaint, fontStyle: 'italic' },
 
     marginCol: { width: MARGIN_WIDTH, position: 'relative' },
     marginRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
