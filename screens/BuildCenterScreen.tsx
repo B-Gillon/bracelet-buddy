@@ -15,10 +15,11 @@ import { useBuildProgress } from '../hooks/useBuildProgress';
 import PatternThumbnail from '../components/PatternThumbnail';
 import BuildInstructionView from '../components/BuildInstructionViewV2';
 import TraceableInstructionView from '../components/TraceableInstructionView';
-import { checkBuildability } from '../utils/solver/checkBuildability';
 import { NO_BUILD, toDiagramData } from '../utils/solver/diagram';
-import { unpaintedCells } from '../utils/solver/lattice';
-import type { CellRef, SolveResult, UnresolvedReason } from '../utils/solver/types';
+import type { CellRef, UnresolvedReason } from '../utils/solver/types';
+import { hasStripes, stripeMessages, unpaintedCount } from '../utils/stripeSections';
+import { useBuildSnapshot } from '../hooks/useBuildSnapshot';
+import { useProfile } from '../context/ProfileContext';
 // TEMPORARY comparison switch (?solver=old) - remove after testing is approved.
 import { USE_OLD_SOLVER, runOldCheck } from '../utils/oldSolverSwitch.TEMPORARY';
 import { storageGet, storageSet, STORAGE_KEYS } from '../utils/storage';
@@ -171,27 +172,38 @@ export default function BuildCenterScreen({
   // config/dualGrid above (see hooks/useBuildProgress.ts), since it's a
   // separate, much smaller pair of columns that doesn't benefit from the
   // "already in memory from Yes, Build It!" optimization the grid data has.
-  const { rowTechniques, buildProgress, markRowDone, undoRowDone, setRowTechnique, hasUnsavedChanges, saveNow } =
-    useBuildProgress(user, target?.clientId ?? null);
+  const {
+    rowTechniques, buildProgress, markRowDone, undoRowDone, setRowTechnique, hasUnsavedChanges, saveNow,
+    clearProgress, ready: progressReady,
+  } = useBuildProgress(user, target?.clientId ?? null);
 
-  // Open-gate. Build Center refuses unfinished patterns; fully painted ones are
-  // checked by utils/solver/ in a web worker. Nothing is stored: it is
-  // recomputed every time a pattern is opened.
+  // Open-gate. Build Center refuses unfinished patterns. Fully painted ones show
+  // their saved build, or one from utils/solver/ in a web worker, which is then
+  // saved (see hooks/useBuildSnapshot.ts).
   const unpainted = useMemo(
-    () => (detailGrid ? unpaintedCells(detailGrid).length : 0),
+    () => (detailGrid ? unpaintedCount(detailGrid) : 0),
     [detailGrid]
   );
   const canCheck = !!detailGrid && !!detailConfig && unpainted === 0;
+  const striped = !!detailGrid && hasStripes(detailGrid);
 
-  const [solved, setSolved] = useState<{ grid: DualGrid; result: SolveResult } | null>(null);
-  useEffect(() => {
-    if (USE_OLD_SOLVER || !detailGrid || !detailConfig || !canCheck) return;
-    const abort = new AbortController();
-    checkBuildability(detailGrid, detailConfig.palette, { signal: abort.signal }).then(result => {
-      if (!abort.signal.aborted) setSolved({ grid: detailGrid, result });
-    });
-    return () => abort.abort();
-  }, [detailGrid, detailConfig, canCheck]);
+  const { profile, loading: profileLoading } = useProfile();
+  const { result, changed, restart } = useBuildSnapshot({
+    userId: user?.id ?? null,
+    clientId: target?.clientId ?? null,
+    grid: detailGrid,
+    palette: detailConfig?.palette ?? null,
+    // never a grid still held from another pattern
+    enabled: !USE_OLD_SOLVER && canCheck && detailConfig?.id === target?.clientId,
+    preferredSide: profile?.preferred_start_side ?? 'left',
+    ready: progressReady && !profileLoading,
+    markedRows: buildProgress.length,
+    clearProgress,
+  });
+  const messages = useMemo(
+    () => (detailGrid && result ? stripeMessages(detailGrid, result) : []),
+    [detailGrid, result]
+  );
 
   // TEMPORARY (?solver=old): the old checks, run only with the switch on.
   const old = useMemo(
@@ -201,10 +213,9 @@ export default function BuildCenterScreen({
     [detailGrid, detailConfig, canCheck]
   );
 
-  const result = solved && solved.grid === detailGrid ? solved.result : null;
   const diagram = useMemo(
-    () => (old ? old.diagram : detailGrid && result ? toDiagramData(detailGrid, result) : NO_BUILD),
-    [old, detailGrid, result]
+    () => (old ? old.diagram : detailGrid && result && !striped ? toDiagramData(detailGrid, result) : NO_BUILD),
+    [old, detailGrid, result, striped]
   );
   // 'checking' until there is an answer.
   const status: 'checking' | 'valid' | 'invalid' | 'unresolved' = old
@@ -440,6 +451,14 @@ export default function BuildCenterScreen({
                   <Text style={s.blockedBtnTxt}>Back to Design Center</Text>
                 </TouchableOpacity>
               </View>
+            ) : changed ? (
+              <View style={s.blockedWrapper}>
+                <Text style={s.blockedTitle}>This Pattern Changed</Text>
+                <Text style={s.blockedText}>Restart the build? Marked rows will be cleared.</Text>
+                <TouchableOpacity style={s.blockedBtn} onPress={restart}>
+                  <Text style={s.blockedBtnTxt}>Restart Build</Text>
+                </TouchableOpacity>
+              </View>
             ) : !showTracePuzzle ? (
               status === 'checking' ? (
                 <Text style={s.subtitle}>Loading your pattern...</Text>
@@ -479,7 +498,7 @@ export default function BuildCenterScreen({
                 ) : (
                   <View style={s.blockedWrapper}>
                     <Text style={s.blockedTitle}>This Pattern Can't Be Tied As Painted</Text>
-                    {result && result.conflictCells.length > 0 ? (
+                    {!striped && result && result.conflictCells.length > 0 ? (
                       <>
                         <Text style={s.blockedText}>
                           {result.conflictCells.length === 1
@@ -493,8 +512,9 @@ export default function BuildCenterScreen({
                     ) : (
                       <>
                         <Text style={s.blockedText}>
-                          We couldn't find a way to tie this pattern, and couldn't pin down which cells
-                          are responsible in time.
+                          {striped
+                            ? "We couldn't find a way to tie this pattern. Conflicts can't be highlighted yet for patterns with stripe rows."
+                            : "We couldn't find a way to tie this pattern, and couldn't pin down which cells are responsible in time."}
                         </Text>
                         <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
                           <Text style={s.blockedBtnTxt}>Back to Design Center</Text>
@@ -513,16 +533,27 @@ export default function BuildCenterScreen({
                       </Text>
                     </View>
                   )}
-                  <BuildInstructionView
-                    dualGrid={detailGrid}
-                    palette={detailConfig.palette}
-                    diagram={diagram}
-                    rowTechniques={rowTechniques}
-                    buildProgress={buildProgress}
-                    onMarkRowDone={markRowDone}
-                    onUndoRowDone={undoRowDone}
-                    onSetRowTechnique={setRowTechnique}
-                  />
+                  {striped ? (
+                    <View style={s.notice}>
+                      <Text style={s.blockedText}>
+                        This pattern can be tied. The diagram doesn't draw stripe rows yet.
+                      </Text>
+                      {messages.map(m => (
+                        <Text key={m.row} style={s.blockedText}>{m.text}</Text>
+                      ))}
+                    </View>
+                  ) : (
+                    <BuildInstructionView
+                      dualGrid={detailGrid}
+                      palette={detailConfig.palette}
+                      diagram={diagram}
+                      rowTechniques={rowTechniques}
+                      buildProgress={buildProgress}
+                      onMarkRowDone={markRowDone}
+                      onUndoRowDone={undoRowDone}
+                      onSetRowTechnique={setRowTechnique}
+                    />
+                  )}
                 </>
               )
             ) : null}
@@ -531,7 +562,7 @@ export default function BuildCenterScreen({
                 pattern is blocked above (that's the whole point: working
                 through a pattern that's currently too hard to build, by
                 hand, side by side with the real computed answer). */}
-            {unpainted === 0 && (
+            {unpainted === 0 && !striped && !changed && (
               <TouchableOpacity
                 style={s.tracePuzzleToggle}
                 onPress={() => setShowTracePuzzle(v => !v)}
@@ -542,7 +573,7 @@ export default function BuildCenterScreen({
               </TouchableOpacity>
             )}
 
-            {showTracePuzzle && unpainted === 0 && (
+            {showTracePuzzle && unpainted === 0 && !striped && !changed && (
               <>
                 <View style={s.tracePuzzleSharedHeader}>
                   <Text style={s.splitPaneLabel}>
@@ -607,7 +638,7 @@ export default function BuildCenterScreen({
               </>
             )}
 
-            {showTracePuzzle && unpainted === 0 && Object.keys(traceGuesses).length > 0 && (
+            {showTracePuzzle && unpainted === 0 && !striped && !changed && Object.keys(traceGuesses).length > 0 && (
               <View style={s.exportWrapper}>
                 <View style={s.exportHeaderRow}>
                   <Text style={s.exportLabel}>

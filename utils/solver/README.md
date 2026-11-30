@@ -21,7 +21,7 @@ entry point. It never rejects.
 Unpainted cells (any empty cell in either grid) are refused before solving.
 Web only: where there are no web workers the answer is `unresolved`.
 
-## Stripe rows (not used by the app yet)
+## Stripe rows (no editor controls or drawing yet)
 
 `checkBuildability` also takes `{ strings, sections }`. Sections are tied in
 order: diamond sections (`main`, `gap`, as above) and single stripe rows

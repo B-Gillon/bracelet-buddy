@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import { normalizeStripes, stripesField } from './stripes';
+import type { BuildSnapshot } from './buildSnapshot';
 import { PatternConfig, DualGrid, PatternGrid, Stripe, RowTechniques, BuildProgress } from '../types/pattern';
 
 // Displays the database-generated identity as a fixed 6-digit code
@@ -307,6 +308,36 @@ export async function saveBuildProgress(
   const { error } = await supabase
     .from('patterns')
     .update({ row_techniques: rowTechniques, build_progress: buildProgress })
+    .eq('user_id', userId)
+    .eq('client_id', clientId);
+
+  return { error: error ? error.message : null };
+}
+
+// The saved build (see utils/buildSnapshot.ts). Kept apart from the progress
+// columns, which are rewritten on every marked row.
+export async function loadBuildSnapshot(
+  userId: string,
+  clientId: string
+): Promise<{ snapshot: unknown; error: string | null }> {
+  const { data, error } = await supabase
+    .from('patterns')
+    .select('build_snapshot')
+    .eq('user_id', userId)
+    .eq('client_id', clientId)
+    .maybeSingle();
+
+  return { snapshot: data?.build_snapshot ?? null, error: error ? error.message : null };
+}
+
+export async function saveBuildSnapshot(
+  userId: string,
+  clientId: string,
+  snapshot: BuildSnapshot | null
+): Promise<{ error: string | null }> {
+  const { error } = await supabase
+    .from('patterns')
+    .update({ build_snapshot: snapshot })
     .eq('user_id', userId)
     .eq('client_id', clientId);
 

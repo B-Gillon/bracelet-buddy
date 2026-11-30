@@ -1,6 +1,8 @@
 // Tests for stripe rows. Run with the rest:  npm run test:solver
 // The brute force and the checker below share no code with the solver.
 import { createDualGrid, snapshotGrid } from '../gridEditing';
+import { decideSnapshot, patternFingerprint, readSnapshot, snapshotOf, snapshotResult } from '../buildSnapshot';
+import { stripeMessages, toSolverGrids, toStoredCells, unpaintedCount } from '../stripeSections';
 import { clampStripes, normalizeStripes, shiftStripes, stripesField } from '../stripes';
 import { checkBuildability } from './checkBuildability';
 import { rawRows } from './lattice';
@@ -367,6 +369,61 @@ export async function stripeTests(check: Check, run: Run) {
   const places = (x?: { after: number }[]) => x?.map((y) => y.after).join();
   check('stripes: column added or removed at the left', places(shiftStripes(grid, 1)) === '1,4' && places(shiftStripes(grid, -1)) === '0,2');
   check('stripes: column removed at the right', places(clampStripes(grid, 2)) === '0,2');
+
+  // an edited grid cut at its stripes
+  const edited = { ...createDualGrid(2, 4), stripes: [{ after: 0, color: 'R' }, { after: 3, color: 'R' }, { after: 3, color: 'R' }] };
+  edited.main = edited.main.map((row) => row.map(() => 'R'));
+  edited.gap = edited.gap.map((row) => row.map(() => 'R'));
+  const cut = toSolverGrids(edited);
+  const parts = 'sections' in cut.grids ? cut.grids.sections : [];
+  check('stripes: grid cut into sections', parts.map((x) => (x.type === 'stripe' ? 's' : x.main[0].length)).join() === 's,3,s,s,1');
+  check('stripes: both sides of a cut share the gap column', parts.length === 5 &&
+    (parts[1] as any).gap[0].length === 4 && (parts[4] as any).gap[0].length === 2 && cut.offsets.join() === '0,0,3,3,3');
+  check('stripes: a plain grid is not cut', !('sections' in toSolverGrids(createDualGrid(2, 2)).grids));
+  const moved = toStoredCells(
+    { verdict: 'invalid', conflictCells: [{ grid: 'gap', row: 0, col: 3, section: 1 }, { grid: 'gap', row: 0, col: 0, section: 4 }], notice: { applies: false, cells: [] }, build: null, seconds: 0 },
+    cut.offsets,
+  );
+  check('stripes: cells map back to the grid, once each', moved.conflictCells.length === 1 && moved.conflictCells[0].col === 3);
+  const onlyStripes = { main: [[], []], gap: [[null], [null], [null]], stripes: [{ after: 0, color: 'R' }, { after: 0, color: null }] };
+  check('stripes: only stripes count when there are no columns', unpaintedCount(onlyStripes) === 1);
+
+  // row messages
+  const colored = (rows: string) => ({ main: [[]], gap: [[null], [null]], stripes: [...rows].map((color) => ({ after: 0, color })) });
+  const forcedGrid = colored('RBB');
+  const forcedRun = await run({ ...(toSolverGrids(forcedGrid).grids as any), palette: NAMES });
+  const said = stripeMessages(forcedGrid, forcedRun);
+  check('stripes: a forced turn says the pattern requires it',
+    said.length > 0 && said.every((m) => /^Row \d+ starts on the right(: the pattern requires it\.| to avoid extra side changes\.)$/.test(m.text)) &&
+    said.some((m) => m.text.endsWith('requires it.')), JSON.stringify(said));
+  const numbered = stripeMessages(
+    { ...edited, stripes: [{ after: 3, color: 'R' }] },
+    { verdict: 'valid', conflictCells: [], notice: { applies: false, cells: [] }, seconds: 0,
+      build: { start: [], edges: [], sections: [{ type: 'diamonds', section: 0, edges: [] }, { type: 'stripe', section: 1, side: 'right', color: 'R', before: [], after: [], otherSide: 'changes' }] } },
+  );
+  check('stripes: rows are numbered through the diamond sections', numbered[0]?.text === 'Row 6 starts on the right to avoid extra side changes.', JSON.stringify(numbered));
+
+  // the saved build
+  for (const [label, grid] of [['plain', { main: edited.main, gap: edited.gap }], ['striped', edited]] as const) {
+    const answer = await run({ ...(toSolverGrids(grid).grids as any), palette: NAMES });
+    const snapshot = snapshotOf(grid, answer, 'left');
+    const back = snapshot && snapshotResult(readSnapshot(JSON.parse(JSON.stringify(snapshot)))!);
+    check(`snapshot: ${label} build comes back unchanged`, !!back && JSON.stringify(back.build) === JSON.stringify(answer.build) &&
+      JSON.stringify(back.notice) === JSON.stringify(answer.notice) && back.sideChanges === answer.sideChanges, answer.verdict);
+  }
+  const print = patternFingerprint(edited);
+  const repainted = snapshotGrid(edited);
+  repainted.stripes![0].color = 'B';
+  check('snapshot: fingerprint follows the painting', patternFingerprint(snapshotGrid(edited)) === print && patternFingerprint(repainted) !== print);
+  const saved = (fingerprint: string) => ({ v: 1 as const, fingerprint, preferredSide: 'left' as const, colors: [], start: [], edges: [], notice: { applies: false, cells: [] } });
+  const choose = (cloud: string | null, local: string | null, marks: number) => {
+    const d = decideSnapshot(cloud ? saved(cloud) : null, local ? saved(local) : null, 'now', marks);
+    return d.action === 'use' ? `use ${d.snapshot === null ? '' : d.snapshot.fingerprint}` : d.action;
+  };
+  check('snapshot: a matching copy is used', choose('now', 'old', 3) === 'use now' && choose('old', 'now', 3) === 'use now' && choose(null, 'now', 0) === 'use now');
+  check('snapshot: changed painting asks only with marked rows', choose('old', null, 1) === 'ask' && choose(null, 'old', 1) === 'ask' && choose('old', 'old', 0) === 'solve');
+  check('snapshot: a build already in progress gets one', choose(null, null, 4) === 'solve');
+  check('snapshot: other stored data is ignored', readSnapshot({ v: 2 }) === null && readSnapshot(null) === null);
 
   await goldenStripes(check, valid);
 }

@@ -20,6 +20,7 @@ export function useBuildProgress(user: User | null, clientId: string | null) {
   const [rowTechniques, setRowTechniques] = useState<RowTechniques>([]);
   const [buildProgress, setBuildProgress] = useState<BuildProgress>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -27,6 +28,7 @@ export function useBuildProgress(user: User | null, clientId: string | null) {
     if (!clientId) return;
     let cancelled = false;
     setHydrated(false);
+    setLoadedFor(null);
     (async () => {
       const cached = await storageGet<{ rowTechniques: RowTechniques; buildProgress: BuildProgress }>(
         STORAGE_KEYS.buildProgress(clientId)
@@ -36,6 +38,7 @@ export function useBuildProgress(user: User | null, clientId: string | null) {
           setRowTechniques(cached.rowTechniques);
           setBuildProgress(cached.buildProgress);
           setHydrated(true);
+          setLoadedFor(clientId);
         }
         return;
       }
@@ -47,7 +50,10 @@ export function useBuildProgress(user: User | null, clientId: string | null) {
           setBuildProgress(fetchedProgress ?? []);
         }
       }
-      if (!cancelled) setHydrated(true);
+      if (!cancelled) {
+        setHydrated(true);
+        setLoadedFor(clientId);
+      }
     })();
     return () => { cancelled = true; };
   }, [clientId, user]);
@@ -87,6 +93,10 @@ export function useBuildProgress(user: User | null, clientId: string | null) {
     setBuildProgress(prev => prev.filter(i => i !== rowIndex));
   }
 
+  function clearProgress() {
+    setBuildProgress([]);
+  }
+
   function setRowTechnique(rowIndex: number, technique: RowTechnique | null) {
     setRowTechniques(prev => {
       const updated = [...prev];
@@ -95,5 +105,9 @@ export function useBuildProgress(user: User | null, clientId: string | null) {
     });
   }
 
-  return { rowTechniques, buildProgress, markRowDone, undoRowDone, setRowTechnique, hasUnsavedChanges, saveNow };
+  return {
+    rowTechniques, buildProgress, markRowDone, undoRowDone, setRowTechnique, hasUnsavedChanges, saveNow,
+    clearProgress,
+    ready: !!clientId && loadedFor === clientId, // marked rows of this pattern are loaded
+  };
 }
