@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { DualGrid } from '../types/pattern';
 import { checkBuildability } from '../utils/solver/checkBuildability';
 import type { Side, SolveResult } from '../utils/solver/types';
-import { decideSnapshot, patternFingerprint, readSnapshot, snapshotOf, snapshotResult } from '../utils/buildSnapshot';
+import {
+  decideSnapshot, patternFingerprint, readSnapshot, snapshotGrid, snapshotOf, snapshotResult, type BuildSnapshot,
+} from '../utils/buildSnapshot';
 import { toSolverGrids, toStoredCells } from '../utils/stripeSections';
 import { loadBuildSnapshot, saveBuildSnapshot } from '../utils/patterns';
 import { storageGet, storageSet, storageRemove, STORAGE_KEYS } from '../utils/storage';
@@ -16,9 +18,14 @@ const cloudSnapshot = (userId: string, clientId: string) =>
       setTimeout(() => resolve({ snapshot: null, error: 'timeout' }), CLOUD_LIMIT_MS)),
   ]);
 
-type State = { grid: DualGrid; result: SolveResult | null; changed: boolean };
+type State = {
+  grid: DualGrid; // the painting this answer was worked out for
+  result: SolveResult | null;
+  buildGrid: DualGrid | null; // set when the build shown is for an earlier painting
+  asking: BuildSnapshot | null; // the saved build, while asking whether to restart
+};
 
-// The build Build Center shows: the saved one while the painting is the same,
+// The build Build Center shows: the saved one while it still ties the painting,
 // otherwise a new one from the solver, which is then saved.
 export function useBuildSnapshot(options: {
   userId: string | null;
@@ -38,6 +45,14 @@ export function useBuildSnapshot(options: {
   const marked = useRef(options.markedRows);
   marked.current = options.markedRows;
 
+  // A saved build, with the painting it is for when that is not this one.
+  const shown = (grid: DualGrid, snapshot: BuildSnapshot): State => ({
+    grid,
+    result: snapshotResult(snapshot),
+    buildGrid: snapshot.fingerprint === patternFingerprint(grid) ? null : snapshotGrid(snapshot),
+    asking: null,
+  });
+
   useEffect(() => {
     if (!userId || !clientId || !grid || !palette || !enabled || !ready) return;
     const abort = new AbortController();
@@ -46,23 +61,24 @@ export function useBuildSnapshot(options: {
       const [cloud, local] = await Promise.all([cloudSnapshot(userId, clientId), storageGet<unknown>(key)]);
       if (abort.signal.aborted) return;
       const saved = readSnapshot(cloud.snapshot);
-      const fingerprint = patternFingerprint(grid);
-      const decision = decideSnapshot(saved, readSnapshot(local), fingerprint, marked.current);
+      const decision = decideSnapshot(saved, readSnapshot(local), grid, marked.current);
       if (decision.action === 'ask') {
-        setState({ grid, result: null, changed: true });
+        setState({ grid, result: null, buildGrid: null, asking: decision.snapshot });
         return;
       }
       if (decision.action === 'use') {
-        setState({ grid, result: snapshotResult(decision.snapshot), changed: false });
-        storageSet(key, decision.snapshot);
-        if (!cloud.error && saved?.fingerprint !== fingerprint) saveBuildSnapshot(userId, clientId, decision.snapshot);
+        const { snapshot } = decision;
+        setState(shown(grid, snapshot));
+        storageSet(key, snapshot);
+        const same = saved?.fingerprint === snapshot.fingerprint && saved?.keptFor === snapshot.keptFor;
+        if (!cloud.error && !same) saveBuildSnapshot(userId, clientId, snapshot);
         return;
       }
       const { grids, offsets } = toSolverGrids(grid);
       const answer = await checkBuildability(grids, palette, { signal: abort.signal, preferredSide });
       if (abort.signal.aborted) return;
       const result = toStoredCells(answer, offsets);
-      setState({ grid, result, changed: false });
+      setState({ grid, result, buildGrid: null, asking: null });
       const snapshot = snapshotOf(grid, result, preferredSide);
       if (snapshot) {
         storageSet(key, snapshot);
@@ -72,6 +88,8 @@ export function useBuildSnapshot(options: {
     })();
     return () => abort.abort();
   }, [userId, clientId, grid, palette, enabled, ready, preferredSide, attempt]);
+
+  const current = state && state.grid === grid ? state : null;
 
   // Forgets the saved build and the marked rows, then solves again.
   async function restart() {
@@ -84,6 +102,21 @@ export function useBuildSnapshot(options: {
     setAttempt(n => n + 1);
   }
 
-  const current = state && state.grid === grid ? state : null;
-  return { result: current?.result ?? null, changed: current?.changed ?? false, restart };
+  // Carries on with the saved build and its marked rows. Not asked again until
+  // the painting changes again.
+  function keep() {
+    if (!userId || !clientId || !grid || !current?.asking) return;
+    const snapshot = { ...current.asking, keptFor: patternFingerprint(grid) };
+    setState(shown(grid, snapshot));
+    storageSet(STORAGE_KEYS.buildSnapshot(clientId), snapshot);
+    saveBuildSnapshot(userId, clientId, snapshot);
+  }
+
+  return {
+    result: current?.result ?? null,
+    buildGrid: current?.buildGrid ?? null,
+    changed: !!current?.asking,
+    restart,
+    keep,
+  };
 }

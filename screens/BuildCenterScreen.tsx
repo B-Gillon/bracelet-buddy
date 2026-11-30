@@ -185,10 +185,9 @@ export default function BuildCenterScreen({
     [detailGrid]
   );
   const canCheck = !!detailGrid && !!detailConfig && unpainted === 0;
-  const striped = !!detailGrid && hasStripes(detailGrid);
 
   const { profile, loading: profileLoading } = useProfile();
-  const { result, changed, restart } = useBuildSnapshot({
+  const { result, buildGrid, changed, restart, keep } = useBuildSnapshot({
     userId: user?.id ?? null,
     clientId: target?.clientId ?? null,
     grid: detailGrid,
@@ -200,9 +199,12 @@ export default function BuildCenterScreen({
     markedRows: buildProgress.length,
     clearProgress,
   });
+  // The painting that is drawn: the build's own after "Keep Current Build".
+  const shownGrid = buildGrid ?? detailGrid;
+  const striped = !!shownGrid && hasStripes(shownGrid);
   const messages = useMemo(
-    () => (detailGrid && result ? stripeMessages(detailGrid, result) : []),
-    [detailGrid, result]
+    () => (shownGrid && result ? stripeMessages(shownGrid, result) : []),
+    [shownGrid, result]
   );
 
   // TEMPORARY (?solver=old): the old checks, run only with the switch on.
@@ -214,8 +216,8 @@ export default function BuildCenterScreen({
   );
 
   const diagram = useMemo(
-    () => (old ? old.diagram : detailGrid && result && !striped ? toDiagramData(detailGrid, result) : NO_BUILD),
-    [old, detailGrid, result, striped]
+    () => (old ? old.diagram : shownGrid && result && !striped ? toDiagramData(shownGrid, result) : NO_BUILD),
+    [old, shownGrid, result, striped]
   );
   // 'checking' until there is an answer.
   const status: 'checking' | 'valid' | 'invalid' | 'unresolved' = old
@@ -432,7 +434,7 @@ export default function BuildCenterScreen({
 
             <View style={s.previewWrapper}>
               <PatternThumbnail
-                dualGrid={detailGrid}
+                dualGrid={shownGrid!}
                 fitWidth={previewWidth}
                 dimmedInstructionRows={new Set(buildProgress)}
               />
@@ -457,6 +459,9 @@ export default function BuildCenterScreen({
                 <Text style={s.blockedText}>Restart the build? Marked rows will be cleared.</Text>
                 <TouchableOpacity style={s.blockedBtn} onPress={restart}>
                   <Text style={s.blockedBtnTxt}>Restart Build</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={s.tracePuzzleToggle} onPress={keep}>
+                  <Text style={s.tracePuzzleToggleTxt}>Keep Current Build</Text>
                 </TouchableOpacity>
               </View>
             ) : !showTracePuzzle ? (
@@ -544,7 +549,7 @@ export default function BuildCenterScreen({
                     </View>
                   ) : (
                     <BuildInstructionView
-                      dualGrid={detailGrid}
+                      dualGrid={shownGrid!}
                       palette={detailConfig.palette}
                       diagram={diagram}
                       rowTechniques={rowTechniques}
@@ -592,7 +597,7 @@ export default function BuildCenterScreen({
                     <Text style={s.splitPaneLabel}>Your guesses (tap a line to color it)</Text>
                     {stackPanels ? (
                       <TraceableInstructionView
-                        dualGrid={detailGrid}
+                        dualGrid={shownGrid!}
                         guesses={traceGuesses}
                         onSetGuess={handleSetTraceGuess}
                         palette={tracePalette}
@@ -601,7 +606,7 @@ export default function BuildCenterScreen({
                     ) : (
                       <ScrollView horizontal>
                         <TraceableInstructionView
-                          dualGrid={detailGrid}
+                          dualGrid={shownGrid!}
                           guesses={traceGuesses}
                           onSetGuess={handleSetTraceGuess}
                           palette={tracePalette}
@@ -621,7 +626,7 @@ export default function BuildCenterScreen({
                       ) : (
                         <ScrollView horizontal>
                           <BuildInstructionView
-                            dualGrid={detailGrid}
+                            dualGrid={shownGrid!}
                             palette={detailConfig.palette}
                             diagram={diagram}
                             rowTechniques={rowTechniques}

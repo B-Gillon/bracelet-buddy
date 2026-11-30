@@ -1,7 +1,10 @@
 // Tests for stripe rows. Run with the rest:  npm run test:solver
 // The brute force and the checker below share no code with the solver.
 import { createDualGrid, snapshotGrid } from '../gridEditing';
-import { decideSnapshot, patternFingerprint, readSnapshot, snapshotOf, snapshotResult } from '../buildSnapshot';
+import type { DualGrid } from '../../types/pattern';
+import {
+  carryOver, decideSnapshot, patternFingerprint, readSnapshot, snapshotGrid as paintedAs, snapshotOf, snapshotResult,
+} from '../buildSnapshot';
 import { stripeMessages, toSolverGrids, toStoredCells, unpaintedCount } from '../stripeSections';
 import { clampStripes, normalizeStripes, shiftStripes, stripesField } from '../stripes';
 import { checkBuildability } from './checkBuildability';
@@ -415,17 +418,113 @@ export async function stripeTests(check: Check, run: Run) {
   const repainted = snapshotGrid(edited);
   repainted.stripes![0].color = 'B';
   check('snapshot: fingerprint follows the painting', patternFingerprint(snapshotGrid(edited)) === print && patternFingerprint(repainted) !== print);
-  const saved = (fingerprint: string) => ({ v: 1 as const, fingerprint, preferredSide: 'left' as const, colors: [], start: [], edges: [], notice: { applies: false, cells: [] } });
-  const choose = (cloud: string | null, local: string | null, marks: number) => {
-    const d = decideSnapshot(cloud ? saved(cloud) : null, local ? saved(local) : null, 'now', marks);
-    return d.action === 'use' ? `use ${d.snapshot === null ? '' : d.snapshot.fingerprint}` : d.action;
-  };
-  check('snapshot: a matching copy is used', choose('now', 'old', 3) === 'use now' && choose('old', 'now', 3) === 'use now' && choose(null, 'now', 0) === 'use now');
-  check('snapshot: changed painting asks only with marked rows', choose('old', null, 1) === 'ask' && choose(null, 'old', 1) === 'ask' && choose('old', 'old', 0) === 'solve');
-  check('snapshot: a build already in progress gets one', choose(null, null, 4) === 'solve');
-  check('snapshot: other stored data is ignored', readSnapshot({ v: 2 }) === null && readSnapshot(null) === null);
+  await keptBuilds(check, run);
 
   await goldenStripes(check, valid);
+}
+
+// A grid painted by tying random knots, so it can always be built.
+function tied(width: number, length: number, seed: number): DualGrid {
+  let state = seed;
+  const rand = (n: number) => (state = (Math.imul(state, 48271) >>> 0) % 2147483647 || 1) % n;
+  const strings = Array.from({ length: 2 * width }, () => 'RBG'[rand(3)]);
+  const main = Array.from({ length: width }, () => new Array<string>(length));
+  const gap = Array.from({ length: width + 1 }, () => new Array<string>(length + 1));
+  for (let r = 0; r <= 2 * length; r++) {
+    const col = r >> 1;
+    const isMain = r % 2 === 1;
+    for (let p = isMain ? 0 : 1; p < width; p++) {
+      const left = isMain ? 2 * p : 2 * p - 1;
+      (isMain ? main : gap)[(isMain ? width - 1 : width) - p][col] = strings[left + rand(2)];
+      if (r > 0 && r < 2 * length && rand(2)) [strings[left], strings[left + 1]] = [strings[left + 1], strings[left]];
+    }
+    if (!isMain) {
+      gap[width][col] = strings[0];
+      gap[0][col] = strings[2 * width - 1];
+    }
+  }
+  return { main, gap };
+}
+
+// What Build Center does with a saved build when the painting has changed.
+async function keptBuilds(check: Check, run: (p: any) => Promise<SolveResult>) {
+  const solve = (grid: DualGrid) => run({ ...toSolverGrids(grid).grids, palette: NAMES });
+  const snap = async (grid: DualGrid) => snapshotOf(grid, await solve(grid), 'left')!;
+  const recolor = (grid: DualGrid, to: Record<string, string>): DualGrid => {
+    const color = (c: string | null) => (c == null ? c : to[c] ?? c);
+    return {
+      main: grid.main.map((row) => row.map(color)),
+      gap: grid.gap.map((row) => row.map(color)),
+      ...(grid.stripes && { stripes: grid.stripes.map((s) => ({ after: s.after, color: color(s.color) })) }),
+    };
+  };
+  const grid = tied(4, 6, 7);
+  const saved = await snap(grid);
+  check('kept: the saved painting comes back', JSON.stringify(paintedAs(saved)) === JSON.stringify(grid));
+
+  const newColor = carryOver(saved, recolor(grid, { R: 'Y' }));
+  check('kept: a recolor is the same build', !!newColor &&
+    JSON.stringify(snapshotResult(newColor).build!.start) === JSON.stringify(snapshotResult(saved).build!.start.map((c) => (c === 'R' ? 'Y' : c))) &&
+    newColor.fingerprint === patternFingerprint(recolor(grid, { R: 'Y' })));
+  check('kept: exchanging two colors is the same build', !!carryOver(saved, recolor(grid, { R: 'B', B: 'R' })));
+  check('kept: merging two colors is not', carryOver(saved, recolor(grid, { R: 'B' })) === null);
+
+  const oneKnot = recolor(grid, {});
+  oneKnot.main[1][2] = oneKnot.main[1][2] === 'R' ? 'B' : 'R';
+  check('kept: repainting one knot is not', carryOver(saved, oneKnot) === null);
+  const wider = { main: grid.main.map((r) => [...r, 'R']), gap: grid.gap.map((r) => [...r, 'R']) };
+  check('kept: a longer pattern is not', carryOver(saved, wider) === null);
+
+  const end = recolor(grid, {});
+  end.gap[2][0] = 'Y'; // an end half-diamond no string has
+  const ends = carryOver(saved, end);
+  check('kept: repainting an end half-diamond is the same build, with a notice', !!ends && ends.notice.applies &&
+    JSON.stringify(ends.notice.cells) === JSON.stringify([{ grid: 'gap', row: 2, col: 0 }]) &&
+    JSON.stringify(snapshotResult(ends).build) === JSON.stringify(snapshotResult(saved).build), JSON.stringify(ends?.notice));
+  check('kept: painting it back clears the notice', !!ends && carryOver(ends, grid)?.notice.applies === false);
+
+  // wherever the old build is carried over, the new painting can be built and the
+  // notice is no longer than a new solve needs
+  let carriedOver = 0;
+  let bad = 0;
+  for (let seed = 1; seed <= 150; seed++) {
+    const g = tied(3, 3, seed);
+    const s = await snap(g);
+    const e = recolor(g, {});
+    const target = seed % 2 ? e.gap : e.main;
+    target[seed % target.length][seed % target[0].length] = 'RBG'[seed % 3];
+    const c = carryOver(s, e);
+    if (!c) continue;
+    carriedOver++;
+    const fresh = await solve(e);
+    if (fresh.verdict !== 'valid' || fresh.notice.cells.length > c.notice.cells.length) bad++;
+  }
+  check('kept: carried builds agree with a new solve', bad === 0 && carriedOver > 0, `${bad} of ${carriedOver}`);
+
+  const striped = { ...tied(2, 2, 3), stripes: [{ after: 2, color: 'R' }] };
+  const half = await solve(striped);
+  if (half.verdict === 'valid') {
+    const s = snapshotOf(striped, half, 'left')!;
+    check('kept: a striped recolor is the same build', !!carryOver(s, recolor(striped, { R: 'Y' })));
+  }
+  const rows = { main: [[], []], gap: [[null], [null], [null]], stripes: [...'RRBB'].map((color) => ({ after: 0, color })) };
+  const s = await snap(rows);
+  check('kept: stripe rows recolored are the same build', !!carryOver(s, recolor(rows, { B: 'G' })));
+  check('kept: one stripe changed is not', carryOver(s, { ...rows, stripes: [...'RRBR'].map((color) => ({ after: 0, color })) }) === null);
+
+  const act = (cloud: typeof saved | null, local: typeof saved | null, now: DualGrid, marks: number) =>
+    decideSnapshot(cloud, local, now, marks).action;
+  const stale = { ...saved, fingerprint: 'old' };
+  check('snapshot: a matching copy is used',
+    act(saved, stale, grid, 3) === 'use' && act(stale, saved, grid, 3) === 'use' && act(null, saved, grid, 0) === 'use');
+  check('snapshot: a different build asks only with marked rows',
+    act(saved, null, oneKnot, 1) === 'ask' && act(null, saved, oneKnot, 1) === 'ask' && act(saved, null, oneKnot, 0) === 'solve');
+  check('snapshot: a recolor does not ask', act(saved, null, recolor(grid, { R: 'Y' }), 2) === 'use');
+  const keptFor = { ...saved, keptFor: patternFingerprint(oneKnot) };
+  check('snapshot: a kept build is not asked about again', act(keptFor, null, oneKnot, 2) === 'use' && act(keptFor, null, oneKnot, 0) === 'solve');
+  check('snapshot: a further change asks again', act(keptFor, null, wider, 2) === 'ask');
+  check('snapshot: a build already in progress gets one', act(null, null, grid, 4) === 'solve');
+  check('snapshot: other stored data is ignored', readSnapshot({ v: 2 }) === null && readSnapshot(null) === null);
 }
 
 // Stripe versions of saved patterns #2, #17 and #19: each painted instruction
