@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, View, StyleSheet } from 'react-native';
+import { Animated, View, StyleSheet, Platform } from 'react-native';
 import Svg, { Rect, Polygon } from 'react-native-svg';
 import { DualGrid } from '../types/pattern';
 import { CellInfo, buildCells } from '../utils/diamondGrid';
@@ -140,6 +140,12 @@ export default function PatternGridView({
     cellByLogical.set(cell.pass + ':' + r + ':' + c, cell);
   }
 
+  // measureInWindow is relative to the visible window, but touches report page
+  // coordinates. On the web the two differ by however far the page has scrolled.
+  function toPageOffset(x: number, y: number) {
+    return Platform.OS === 'web' ? { x: x + window.scrollX, y: y + window.scrollY } : { x, y };
+  }
+
   function findCell(pageX: number, pageY: number): CellInfo | null {
     const rawX = pageX - offsetRef.current.x;
     const rawY = pageY - offsetRef.current.y;
@@ -181,7 +187,7 @@ export default function PatternGridView({
     // only when this view's own size changes. A stale offset here is
     // exactly what causes clicks to land on the wrong row.
     containerRef.current?.measureInWindow((x, y) => {
-      offsetRef.current = { x, y };
+      offsetRef.current = toPageOffset(x, y);
       const cell = findCell(pageX, pageY);
       if (!cell) return;
 
@@ -249,7 +255,7 @@ export default function PatternGridView({
       ref={containerRef}
       onLayout={() => {
         containerRef.current?.measureInWindow((x, y) => {
-          offsetRef.current = { x, y };
+          offsetRef.current = toPageOffset(x, y);
         });
       }}
     >
