@@ -28,6 +28,16 @@ Vercel ships them as they are (its build runs only `expo export`).
     npm run build:solver              rebuild after changing utils/solver/
     npm run build:solver -- --check   fail if the committed files are stale
 
+`public/sw.js` caches the worker and the `.wasm` when it installs, so the first
+Build Center visit works offline. Renaming either file means updating it there.
+
+## End half-diamonds
+
+When no build matches every painted end middle half-diamond, ends are added one
+at a time in a fixed order while a build still exists. No further end can then be
+matched, but this is not guaranteed to be the largest possible number. The
+Python prototype does not try: it returns any valid build in that case.
+
 ## Test
 
     cd prototypes/ortools && python golden.py   # optional, needs the export file
@@ -58,4 +68,3 @@ and check large patterns before relying on it.
   highlighting uses it.
 - Remove the unused validity warnings from `SavedModal`
   (`components/BuildScreenModals.tsx`).
-- Replace the temporary notice placeholder in Build Center with final wording.

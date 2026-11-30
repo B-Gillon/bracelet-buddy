@@ -8,6 +8,10 @@
 // whatever comes back. If the network fails - offline, or a flaky
 // connection - serve the last cached copy of that exact request instead.
 //
+// The one exception is the pattern solver (SOLVER_FILES below): the app only
+// requests it when Build Center is first opened, so it is cached at install
+// to make that first visit work offline. Its filenames are fixed.
+//
 // This deliberately avoids hardcoding a precache list of bundle filenames,
 // since Metro's exported JS/CSS filenames include a content hash that
 // changes on every build. Instead, the cache fills up naturally with
@@ -15,8 +19,17 @@
 // which is exactly what's needed to load the same app shell again offline.
 
 const CACHE_NAME = 'bracelet-buddy-shell-v1';
+const SOLVER_FILES = ['/solver/solver-worker.js', '/solver/cadical.wasm'];
 
-self.addEventListener('install', () => {
+self.addEventListener('install', event => {
+  // 'reload' skips the browser's HTTP cache, so a stale copy is not stored. A
+  // failure here must not stop the service worker from installing.
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then(cache => cache.addAll(SOLVER_FILES.map(url => new Request(url, { cache: 'reload' }))))
+      .catch(error => console.warn('[sw] solver files not cached:', error))
+  );
   // Activate this version immediately rather than waiting for old tabs
   // using a previous service worker to close.
   self.skipWaiting();
