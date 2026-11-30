@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions } from 'react-native';
 import { PatternConfig, DualGrid } from '../types/pattern';
 import ColorPickerScreen from './ColorPickerScreen';
 import { storageRemove, STORAGE_KEYS } from '../utils/storage';
@@ -82,6 +82,11 @@ export default function BuildScreen({
   const [showColorPicker, setShowColorPicker]   = useState(false);
   const [manualZoomOverride, setManualZoomOverride] = useState<number | null>(null);
   const [gridViewportWidth, setGridViewportWidth] = useState(0);
+  // Whether the grid is held to the space available, so a long pattern scrolls.
+  // Not on a narrow window in vertical orientation: the sidebar beside the grid
+  // leaves no room there, and the grid would be squeezed out of sight.
+  const { width: windowWidth } = useWindowDimensions();
+  const gridCanScroll = orientation === 'horizontal' || windowWidth >= 600;
   const [showStartOverConfirm, setShowStartOverConfirm] = useState(false);
   const [showCheckPatternModal, setShowCheckPatternModal] = useState(false);
   const [checkPatternResult, setCheckPatternResult] = useState<FeasibilityResult | null>(null);
@@ -1005,7 +1010,7 @@ export default function BuildScreen({
               />
             ) : (
             <>
-            <View style={s.gridArea} onLayout={e => setGridViewportWidth(e.nativeEvent.layout.width)}>
+            <View style={[s.gridArea, gridCanScroll && s.gridAreaScroll]} onLayout={e => setGridViewportWidth(e.nativeEvent.layout.width)}>
               <GridEdgeControls
                 axis="row"
                 onDecrease={removeRowTop}
@@ -1014,7 +1019,7 @@ export default function BuildScreen({
                 increaseTitle="Add a row to the top"
               />
 
-              <View style={s.gridWithSideEdges}>
+              <View style={[s.gridWithSideEdges, gridCanScroll && s.gridWithSideEdgesScroll]}>
                 <GridEdgeControls
                   axis="column"
                   onDecrease={removeColumnLeft}
@@ -1153,12 +1158,16 @@ function makeStyles(theme: Theme) {
     cardRowOuter:       { flex: 1, backgroundColor: theme.panelBackground, paddingVertical: 18, paddingHorizontal: 24 },
     cardRow:            { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
     gridArea:           { flex: 1, alignItems: 'center', paddingVertical: 16, backgroundColor: theme.surface },
+    gridAreaScroll:     { minWidth: 0 },
     diagramToggleBtn:   {
       alignSelf: 'flex-start', marginLeft: 16, marginTop: 8, marginBottom: 4,
       paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: theme.purple,
     },
     diagramToggleBtnTxt: { fontSize: 12, fontWeight: '700', color: theme.textOnPurple },
     gridWithSideEdges:  { flexDirection: 'row', alignItems: 'center' },
+    // Keeps a long pattern inside the window, so its ScrollView scrolls to both
+    // ends instead of overflowing past them.
+    gridWithSideEdgesScroll: { maxWidth: '100%' },
     sidebar:            { width: 240, borderLeftWidth: 1, borderLeftColor: theme.border, paddingHorizontal: 16, paddingVertical: 16, gap: 14 },
     sidebarHeaderRow:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     sidebarCollapseBtn: { paddingVertical: 4, paddingHorizontal: 8, borderRadius: 6, backgroundColor: theme.purpleTint },
