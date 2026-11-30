@@ -18,7 +18,12 @@ import { useTheme } from '../context/ThemeContext';
 import { Theme } from '../constants/theme';
 import { BuildEditorContext, BuildEditorContextValue } from '../context/BuildEditorContext';
 import PatternGridView, { FloatingCell } from '../components/PatternGridView';
-import BuildInstructionView from '../components/BuildInstructionView';
+import BuildPreview from '../components/BuildPreview';
+import StripeControls, { StripeMode } from '../components/StripeControls';
+import { stripedLayout } from '../utils/stripedCells';
+import { stripesField } from '../utils/stripes';
+import { hasStripes, toSolverGrids, unpaintedCount } from '../utils/stripeSections';
+import { checkBuildability } from '../utils/solver/checkBuildability';
 import GridEdgeControls from '../components/GridEdgeControls';
 import BuildScreenHeader from '../components/BuildScreenHeader';
 import {
@@ -91,6 +96,10 @@ export default function BuildScreen({
   const [showCheckPatternModal, setShowCheckPatternModal] = useState(false);
   const [checkPatternResult, setCheckPatternResult] = useState<FeasibilityResult | null>(null);
   const [isCheckingPattern, setIsCheckingPattern] = useState(false);
+  // what Check Pattern says for a pattern with stripe rows
+  const [stripeCheck, setStripeCheck] = useState<{ title: string; text: string } | null>(null);
+  const [stripeMode, setStripeMode] = useState<StripeMode>(null);
+  const [gridContentWidth, setGridContentWidth] = useState(0);
 
   // Live invalid-diamond highlighting (PATTERN-VALIDITY-PLAN.md section 4) -
   // debounced rather than tied directly to every dualGrid change, since the
@@ -101,7 +110,8 @@ export default function BuildScreen({
   const [liveValidity, setLiveValidity] = useState<PatternValidityResult | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => {
-      setLiveValidity(computePatternValidity(dualGrid));
+      // the live checker knows nothing about stripe rows
+      setLiveValidity(hasStripes(dualGrid) ? null : computePatternValidity(dualGrid));
     }, 500);
     return () => clearTimeout(timer);
   }, [dualGrid]);
@@ -270,8 +280,12 @@ export default function BuildScreen({
   // now sits directly against its edge buttons, not page margins.
   const EDGE_COLUMN_WIDTH = 68; // matches edgeColControls: 20px margin + 28px button + 20px margin
   const availableGridWidth = Math.max(0, gridViewportWidth - EDGE_COLUMN_WIDTH * 2);
-  const fitZoom = availableGridWidth > 0 && config.cols > 0
-    ? availableGridWidth / (config.cols * GRID_BASE)
+  // the drawing's width at zoom 1, with its stripe bands
+  const gridBaseWidth = orientation === 'horizontal' && dualGrid.stripes?.length
+    ? stripedLayout(dualGrid.main.length, config.cols, GRID_BASE, dualGrid.stripes.map(st => st.after)).width
+    : config.cols * GRID_BASE;
+  const fitZoom = availableGridWidth > 0 && gridBaseWidth > 0
+    ? availableGridWidth / gridBaseWidth
     : zoom;
 
   function handleFitToWindow() {
@@ -730,6 +744,40 @@ export default function BuildScreen({
     setFloatingOp(null);
   }
 
+  function handleAddStripe(after: number) {
+    if (floatingOp) return;
+    pushHistory();
+    const color = palette[selectedColorIdx] ?? null;
+    setDualGrid(prev => ({
+      ...prev,
+      // after any stripe already there: the sort keeps list order
+      stripes: [...(prev.stripes ?? []), { after, color }].sort((a, b) => a.after - b.after),
+    }));
+  }
+
+  // A press on a stripe: removes it, or paints or erases the whole stripe.
+  function handleStripePress(index: number) {
+    if (floatingOp) return;
+    const stripe = dualGrid.stripes?.[index];
+    if (!stripe) return;
+    if (stripeMode === 'remove') {
+      pushHistory();
+      setDualGrid(prev => {
+        const { stripes = [], ...grids } = prev;
+        return { ...grids, ...stripesField(stripes.filter((_, i) => i !== index)) };
+      });
+      return;
+    }
+    if (toolMode === 'select') return;
+    const color = toolMode === 'erase' ? null : palette[selectedColorIdx] ?? null;
+    if (stripe.color === color || (toolMode !== 'erase' && !color)) return;
+    pushHistory();
+    setDualGrid(prev => ({
+      ...prev,
+      stripes: prev.stripes?.map((st, i) => (i === index ? { ...st, color } : st)),
+    }));
+  }
+
   // Runs the experimental feasibility check (utils/patternFeasibility.ts)
   // against the current grid and shows the result in a modal. Reuses
   // buildInstructionRows the same way BuildInstructionView.tsx does, since
@@ -738,6 +786,11 @@ export default function BuildScreen({
     setIsCheckingPattern(true);
     setShowCheckPatternModal(true);
     setCheckPatternResult(null);
+    setStripeCheck(null);
+    if (hasStripes(dualGrid)) {
+      checkStripedPattern();
+      return;
+    }
     // Deferred a tick so the "Checking..." state actually paints first on
     // larger patterns, rather than the button appearing to do nothing
     // while the check runs synchronously.
@@ -748,6 +801,21 @@ export default function BuildScreen({
       setCheckPatternResult(result);
       setIsCheckingPattern(false);
     }, 0);
+  }
+
+  // Stripe rows need the solver; the check above knows nothing about them.
+  async function checkStripedPattern() {
+    let said = { title: 'Finish Painting First', text: 'Paint every diamond and stripe, then check again.' };
+    if (unpaintedCount(dualGrid) === 0) {
+      const { verdict } = await checkBuildability(toSolverGrids(dualGrid).grids, palette);
+      said = verdict === 'valid'
+        ? { title: 'Looks Buildable!', text: 'This pattern can be tied.' }
+        : verdict === 'invalid'
+          ? { title: 'Possible Problem Found', text: "We couldn't find a way to tie this pattern." }
+          : { title: "Couldn't Check", text: "We can't say whether this pattern can be tied." };
+    }
+    setStripeCheck(said);
+    setIsCheckingPattern(false);
   }
 
   // handleSave/handleSavePress/openSaveAsNew/handleSaveAsNew/
@@ -1041,13 +1109,7 @@ export default function BuildScreen({
             </TouchableOpacity>
 
             {showDiagramPreview ? (
-              <BuildInstructionView
-                dualGrid={dualGrid}
-                rowTechniques={[]}
-                buildProgress={[]}
-                onMarkRowDone={() => {}}
-                onUndoRowDone={() => {}}
-              />
+              <BuildPreview dualGrid={dualGrid} palette={palette} />
             ) : (
             <>
             <View style={[s.gridArea, gridCanScroll && s.gridAreaScroll]} onLayout={e => setGridViewportWidth(e.nativeEvent.layout.width)}>
@@ -1078,6 +1140,7 @@ export default function BuildScreen({
                     horizontal
                     showsHorizontalScrollIndicator
                     style={s.gridScroll}
+                    onContentSizeChange={width => setGridContentWidth(width)}
                     contentContainerStyle={[
                       s.gridContent,
                       orientation === 'vertical' && s.gridContentCentered,
@@ -1096,6 +1159,9 @@ export default function BuildScreen({
                       onBoxSelect={handleBoxSelect}
                       invalidCells={conflictCells ?? liveValidity?.invalidCells}
                       invalidBorderColor={conflictBorderColor ?? liveValidity?.invalidBorderColor}
+                      stripeMode={stripeMode}
+                      onAddStripe={handleAddStripe}
+                      onStripePress={handleStripePress}
                     />
                   </ScrollView>
                 </View>
@@ -1108,6 +1174,14 @@ export default function BuildScreen({
                   increaseTitle="Add a column to the right"
                 />
               </View>
+
+              {orientation === 'horizontal' && (
+                <StripeControls
+                  mode={stripeMode}
+                  onModeChange={mode => { if (!floatingOp) setStripeMode(mode); }}
+                  scrolls={gridContentWidth > gridWindowWidth + 1}
+                />
+              )}
 
               <GridEdgeControls
                 axis="row"
@@ -1173,6 +1247,7 @@ export default function BuildScreen({
         <CheckPatternModal
           visible={showCheckPatternModal}
           result={checkPatternResult}
+          override={stripeCheck}
           onClose={() => setShowCheckPatternModal(false)}
         />
       </>

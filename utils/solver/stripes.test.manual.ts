@@ -424,7 +424,7 @@ export async function stripeTests(check: Check, run: Run) {
 }
 
 // A grid painted by tying random knots, so it can always be built.
-function tied(width: number, length: number, seed: number): DualGrid {
+export function tied(width: number, length: number, seed: number): DualGrid {
   let state = seed;
   const rand = (n: number) => (state = (Math.imul(state, 48271) >>> 0) % 2147483647 || 1) % n;
   const strings = Array.from({ length: 2 * width }, () => 'RBG'[rand(3)]);

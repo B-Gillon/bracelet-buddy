@@ -15,9 +15,12 @@ import { useBuildProgress } from '../hooks/useBuildProgress';
 import PatternThumbnail from '../components/PatternThumbnail';
 import BuildInstructionView from '../components/BuildInstructionViewV2';
 import TraceableInstructionView from '../components/TraceableInstructionView';
+import StripedInstructionView from '../components/StripedInstructionView';
+import KnotLegend from '../components/KnotLegend';
+import { stripedDiagram } from '../utils/stripedDiagram';
 import { NO_BUILD, toDiagramData } from '../utils/solver/diagram';
 import type { CellRef, UnresolvedReason } from '../utils/solver/types';
-import { hasStripes, stripeMessages, unpaintedCount } from '../utils/stripeSections';
+import { hasStripes, unpaintedCount } from '../utils/stripeSections';
 import { useBuildSnapshot } from '../hooks/useBuildSnapshot';
 import { useProfile } from '../context/ProfileContext';
 // TEMPORARY comparison switch (?solver=old) - remove after testing is approved.
@@ -34,6 +37,8 @@ const THUMBNAIL_WIDTH = CARD_MAX_COLS * CARD_DIAMOND_SIZE;
 const CARD_WIDTH = THUMBNAIL_WIDTH + CARD_PADDING * 2;
 
 const DETAIL_PREVIEW_WIDTH = 480;
+// The "copy pattern data" debugging button is hidden.
+const SHOW_DEBUG_COPY = false;
 // Below this width the page uses narrower margins so nothing scrolls sideways.
 const PHONE_WIDTH = 600;
 const PHONE_PADDING = 12;
@@ -202,9 +207,9 @@ export default function BuildCenterScreen({
   // The painting that is drawn: the build's own after "Keep Current Build".
   const shownGrid = buildGrid ?? detailGrid;
   const striped = !!shownGrid && hasStripes(shownGrid);
-  const messages = useMemo(
-    () => (shownGrid && result ? stripeMessages(shownGrid, result) : []),
-    [shownGrid, result]
+  const stripedRows = useMemo(
+    () => (shownGrid && result && striped ? stripedDiagram(shownGrid, result) : null),
+    [shownGrid, result, striped]
   );
 
   // TEMPORARY (?solver=old): the old checks, run only with the switch on.
@@ -426,11 +431,15 @@ export default function BuildCenterScreen({
               </Text>
             )}
 
-            <TouchableOpacity style={s.debugCopyBtn} onPress={handleCopyPatternData}>
-              <Text style={s.debugCopyBtnTxt}>
-                {patternDataCopied ? 'Copied!' : '📋 Copy dualGrid + palette (debug)'}
-              </Text>
-            </TouchableOpacity>
+            {SHOW_DEBUG_COPY && (
+              <TouchableOpacity style={s.debugCopyBtn} onPress={handleCopyPatternData}>
+                <Text style={s.debugCopyBtnTxt}>
+                  {patternDataCopied ? 'Copied!' : '📋 Copy dualGrid + palette (debug)'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {buildGrid && <Text style={s.earlierLine}>Showing your earlier painting.</Text>}
 
             <View style={s.previewWrapper}>
               <PatternThumbnail
@@ -518,7 +527,7 @@ export default function BuildCenterScreen({
                       <>
                         <Text style={s.blockedText}>
                           {striped
-                            ? "We couldn't find a way to tie this pattern. Conflicts can't be highlighted yet for patterns with stripe rows."
+                            ? "We couldn't find a way to tie this pattern. Conflicts can't be highlighted yet for patterns with stripes."
                             : "We couldn't find a way to tie this pattern, and couldn't pin down which cells are responsible in time."}
                         </Text>
                         <TouchableOpacity style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
@@ -539,14 +548,21 @@ export default function BuildCenterScreen({
                     </View>
                   )}
                   {striped ? (
-                    <View style={s.notice}>
-                      <Text style={s.blockedText}>
-                        This pattern can be tied. The diagram doesn't draw stripe rows yet.
-                      </Text>
-                      {messages.map(m => (
-                        <Text key={m.row} style={s.blockedText}>{m.text}</Text>
-                      ))}
-                    </View>
+                    <>
+                      <View style={s.notice}>
+                        <Text style={s.blockedText}>
+                          This pattern can be tied. Stripe rows aren't drawn in the diagram yet.
+                        </Text>
+                      </View>
+                      {stripedRows && (
+                        <StripedInstructionView
+                          diagram={stripedRows}
+                          buildProgress={buildProgress}
+                          onMarkRowDone={markRowDone}
+                          onUndoRowDone={undoRowDone}
+                        />
+                      )}
+                    </>
                   ) : (
                     <BuildInstructionView
                       dualGrid={shownGrid!}
@@ -592,6 +608,7 @@ export default function BuildCenterScreen({
                     ))}
                   </View>
                 </View>
+                {Object.keys(diagram.knots ?? {}).length > 0 && <KnotLegend />}
                 <View style={[s.splitView, stackPanels && s.splitViewStacked]}>
                   <View style={s.splitPane}>
                     <Text style={s.splitPaneLabel}>Your guesses (tap a line to color it)</Text>
@@ -601,6 +618,7 @@ export default function BuildCenterScreen({
                         guesses={traceGuesses}
                         onSetGuess={handleSetTraceGuess}
                         palette={tracePalette}
+                        knots={diagram.knots}
                         fitWidth={windowWidth - 80}
                       />
                     ) : (
@@ -610,6 +628,7 @@ export default function BuildCenterScreen({
                           guesses={traceGuesses}
                           onSetGuess={handleSetTraceGuess}
                           palette={tracePalette}
+                          knots={diagram.knots}
                         />
                       </ScrollView>
                     )}
@@ -765,6 +784,7 @@ function makeStyles(theme: Theme) {
       textAlign: 'center',
     },
 
+    earlierLine: { fontSize: 13, color: theme.textSubtle, textAlign: 'center', fontStyle: 'italic' },
     debugCopyBtn: {
       alignSelf: 'center',
       marginTop: 8,

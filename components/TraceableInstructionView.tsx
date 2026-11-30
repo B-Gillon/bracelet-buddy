@@ -6,6 +6,8 @@ import { useTheme } from '../context/ThemeContext';
 import { DualGrid } from '../types/pattern';
 import { buildInstructionRows, candidatePositions } from '../utils/knotInstructions';
 import { edgeKey } from '../utils/patternValidity';
+import type { KnotType } from '../utils/solver/knots';
+import KnotArrow from './KnotArrow';
 
 // The "figure it out yourself" twin of BuildInstructionView - same knots,
 // same positions, but every connecting line starts blank/dashed instead of
@@ -23,9 +25,10 @@ import { edgeKey } from '../utils/patternValidity';
 // since those genuinely can differ from one line to the next.
 //
 // Geometry constants are a separate copy from BuildInstructionView's,
-// deliberately - this stays a simpler, decoupled component (no arrows, no
-// build-progress, no validity/highlighting, since showing the computed
-// answer here would defeat the entire point of a manual puzzle).
+// deliberately - this stays a simpler, decoupled component (no build progress,
+// no validity/highlighting). The knots do carry the build's arrows, so that
+// what is tied reads the same as in Build Center; the string colors stay yours
+// to work out.
 //
 // Row-number margin: mirrors BuildInstructionView's left-hand margin
 // column (same MARGIN_WIDTH, same "Row N" label style) so the two panels
@@ -66,6 +69,7 @@ export default function TraceableInstructionView({
   onSetGuess,
   palette,
   fitWidth,
+  knots,
 }: {
   dualGrid: DualGrid;
   // Keyed by patternValidity.ts's edgeKey for real knot-to-knot lines, or
@@ -79,6 +83,8 @@ export default function TraceableInstructionView({
   // wide diagram sideways proved hard to use. Omit this prop to get the
   // normal full-size, scrollable rendering (desktop side-by-side view).
   fitWidth?: number;
+  // What is tied at each knot, from the solved build (DiagramData.knots).
+  knots?: Record<string, KnotType>;
 }) {
   const { theme } = useTheme();
   const s = useMemo(() => makeStyles(theme), [theme]);
@@ -246,6 +252,17 @@ export default function TraceableInstructionView({
                 );
               });
             })}
+
+            <Svg width={diagramWidth} height={totalHeight} style={[StyleSheet.absoluteFill, { pointerEvents: 'none' }]}>
+              {rows.map((row, i) =>
+                row.knots.map(knot => {
+                  const type = knot.isKnot ? knots?.[`${i}:${knot.displayPos}`] : undefined;
+                  if (!type) return null;
+                  const y = TOP_PAD + i * ROW_HEIGHT + ROW_HEIGHT / 2;
+                  return <KnotArrow key={knot.key} type={type} x={knotX(row.pass, knot.displayPos)} y={y} />;
+                })
+              )}
+            </Svg>
           </View>
         </View>
       </View>

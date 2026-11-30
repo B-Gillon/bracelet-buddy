@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, View, StyleSheet, Platform } from 'react-native';
+import { Animated, View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import Svg, { Rect, Polygon } from 'react-native-svg';
 import { DualGrid } from '../types/pattern';
+import { stripedLayout, StripedCell } from '../utils/stripedCells';
 import { CellInfo, buildCells } from '../utils/diamondGrid';
 import { useTheme } from '../context/ThemeContext';
 
@@ -40,6 +41,7 @@ export type LogicalCell = { pass: 'main' | 'gap'; r: number; c: number };
 export default function PatternGridView({
   dualGrid, orientation, onCellPress, onCellDrag, onCellRelease, zoom, selectedCells, floatingCells,
   boxSelectEnabled, onBoxSelect, invalidCells, invalidBorderColor,
+  stripeMode, onAddStripe, onStripePress,
 }: {
   dualGrid:       DualGrid;
   orientation:    'horizontal' | 'vertical';
@@ -61,6 +63,12 @@ export default function PatternGridView({
   // never accidentally match a color the pattern actually uses.
   invalidCells?:      Set<string> | null;
   invalidBorderColor?: string | null;
+  // Stripe rows (dualGrid.stripes) are drawn with length running left to right
+  // only. 'add' shows a + under each column boundary, 'remove' outlines each
+  // stripe. Pressing a stripe reports its index.
+  stripeMode?:     'add' | 'remove' | null;
+  onAddStripe?:    (after: number) => void;
+  onStripePress?:  (index: number) => void;
 }) {
   const { theme } = useTheme();
 
@@ -93,10 +101,15 @@ export default function PatternGridView({
   const displayMainRows = orientation === 'horizontal' ? mainRows : mainCols;
   const displayMainCols = orientation === 'horizontal' ? mainCols : mainRows;
 
-  const svgWidth  = displayMainCols * D;
+  const striped = orientation === 'horizontal' && (!!dualGrid.stripes?.length || stripeMode === 'add')
+    ? stripedLayout(mainRows, mainCols, D, (dualGrid.stripes ?? []).map(s => s.after))
+    : null;
+  const svgWidth  = striped ? striped.width : displayMainCols * D;
   const svgHeight = displayMainRows * D;
 
-  const cells = buildCells(displayMainRows, displayMainCols, D);
+  const cells: (CellInfo & Partial<StripedCell>)[] =
+    striped ? striped.cells : buildCells(displayMainRows, displayMainCols, D);
+  const idOf = (cell: CellInfo & Partial<StripedCell>) => cell.id ?? cell.key;
 
   const containerRef = useRef<View>(null);
   const offsetRef    = useRef({ x: 0, y: 0 });
@@ -134,11 +147,6 @@ export default function PatternGridView({
   // Duplicate/Move preview, both of which are handed logical coordinates by
   // BuildScreen. Cheap to rebuild each render given typical grid sizes,
   // same tradeoff the rest of this component already makes.
-  const cellByLogical = new Map<string, CellInfo>();
-  for (const cell of cells) {
-    const { r, c } = resolveCell(cell);
-    cellByLogical.set(cell.pass + ':' + r + ':' + c, cell);
-  }
 
   // measureInWindow is relative to the visible window, but touches report page
   // coordinates. On the web the two differ by however far the page has scrolled.
@@ -154,6 +162,9 @@ export default function PatternGridView({
     let bestDist = Infinity;
 
     for (const cell of cells) {
+      // only the drawn half of a diamond cut by a stripe can be hit
+      if (cell.half === 'left' && rawX > cell.cx) continue;
+      if (cell.half === 'right' && rawX < cell.cx) continue;
       const dist = Math.abs(rawX - cell.cx) + Math.abs(rawY - cell.cy);
       if (dist < bestDist) {
         bestDist = dist;
@@ -188,6 +199,13 @@ export default function PatternGridView({
     // exactly what causes clicks to land on the wrong row.
     containerRef.current?.measureInWindow((x, y) => {
       offsetRef.current = toPageOffset(x, y);
+      const band = striped?.bands.find(
+        b => pageX - offsetRef.current.x >= b.x && pageX - offsetRef.current.x < b.x + b.width
+      );
+      if (band) {
+        onStripePress?.(band.index);
+        return;
+      }
       const cell = findCell(pageX, pageY);
       if (!cell) return;
 
@@ -250,7 +268,14 @@ export default function PatternGridView({
     ? boxBounds(boxDrag.anchor, boxDrag.current)
     : null;
 
-  return (
+  // the markers sit below the drawing, outside the area that takes paint presses
+  const marker = Math.min(26, Math.max(18, D - 4));
+  const markers = !striped || !stripeMode ? [] : stripeMode === 'add'
+    ? striped.boundaries.map(b => ({ key: 'add-' + b.after, x: b.x, label: '+', press: () => onAddStripe?.(b.after) }))
+    : striped.bands.map(b => ({ key: 'remove-' + b.index, x: b.x + b.width / 2, label: '✕', press: () => onStripePress?.(b.index) }));
+  const markerWidth = stripeMode === 'remove' && striped ? Math.min(marker, Math.max(14, striped.side)) : marker;
+
+  const drawing = (
     <View
       ref={containerRef}
       onLayout={() => {
@@ -262,7 +287,7 @@ export default function PatternGridView({
       <Svg width={svgWidth} height={svgHeight}>
         {cells.map(cell => (
           <Polygon
-            key={'bg-' + cell.key}
+            key={'bg-' + idOf(cell)}
             points={cell.points}
             fill={theme.gridEmptyFill}
             stroke={theme.gridStroke}
@@ -274,12 +299,32 @@ export default function PatternGridView({
           if (!color) return null;
           return (
             <Polygon
-              key={'fg-' + cell.key}
+              key={'fg-' + idOf(cell)}
               points={cell.points}
               fill={color}
               stroke={theme.gridStroke}
               strokeWidth={0.75}
             />
+          );
+        })}
+        {striped?.bands.map(band => {
+          const color = dualGrid.stripes?.[band.index]?.color;
+          return (
+            <React.Fragment key={'band-' + band.index}>
+              {Array.from({ length: striped.squares }, (_, n) => (
+                <Rect
+                  key={n}
+                  x={band.x} y={n * striped.side}
+                  width={band.width} height={striped.side}
+                  fill={color ?? theme.gridEmptyFill}
+                  stroke={theme.gridStroke}
+                  strokeWidth={0.75}
+                />
+              ))}
+              {stripeMode === 'remove' && (
+                <Rect x={band.x} y={0} width={band.width} height={svgHeight} fill="none" stroke={theme.danger} strokeWidth={2} />
+              )}
+            </React.Fragment>
           );
         })}
         <Rect
@@ -298,7 +343,7 @@ export default function PatternGridView({
           if (!selectedCells.has(cell.pass + ':' + r + ':' + c)) return null;
           return (
             <Polygon
-              key={'sel-' + cell.key}
+              key={'sel-' + idOf(cell)}
               points={cell.points}
               fill={theme.purpleOverlay}
               stroke={theme.purple}
@@ -318,7 +363,7 @@ export default function PatternGridView({
           const { r, c } = resolveCell(cell);
           if (!invalidCells.has(cell.pass + ':' + r + ':' + c)) return null;
           return (
-            <React.Fragment key={'invalid-' + cell.key}>
+            <React.Fragment key={'invalid-' + idOf(cell)}>
               <AnimatedPolygon
                 points={cell.points}
                 fill={invalidBorderColor}
@@ -339,11 +384,12 @@ export default function PatternGridView({
             see what you're placing) plus a dashed purple tint on top marking
             it as not-yet-committed. Cells that have dragged off the edge of
             the grid simply have no matching display cell and are skipped. */}
-        {floatingCells && floatingCells.map(fc => {
-          const dispCell = cellByLogical.get(fc.pass + ':' + fc.r + ':' + fc.c);
-          if (!dispCell) return null;
+        {floatingCells && cells.map(dispCell => {
+          const { r, c } = resolveCell(dispCell);
+          const fc = floatingCells.find(f => f.pass === dispCell.pass && f.r === r && f.c === c);
+          if (!fc) return null;
           return (
-            <React.Fragment key={'float-' + fc.pass + '-' + fc.r + '-' + fc.c}>
+            <React.Fragment key={'float-' + idOf(dispCell)}>
               {fc.color && (
                 <Polygon
                   points={dispCell.points}
@@ -389,6 +435,33 @@ export default function PatternGridView({
         onResponderMove={handleMove}
         onResponderRelease={handleRelease}
       />
+    </View>
+  );
+
+  if (!markers.length) return drawing;
+  return (
+    <View style={{ width: svgWidth }}>
+      {drawing}
+      <View style={{ height: marker + 8, width: svgWidth }}>
+        {markers.map(m => (
+          <TouchableOpacity
+            key={m.key}
+            onPress={m.press}
+            accessibilityRole="button"
+            accessibilityLabel={stripeMode === 'add' ? 'Add stripe here' : 'Remove this stripe'}
+            style={{
+              position: 'absolute', left: Math.max(0, Math.min(svgWidth - markerWidth, m.x - markerWidth / 2)), top: 6,
+              width: markerWidth, height: markerWidth, borderRadius: markerWidth / 2,
+              alignItems: 'center', justifyContent: 'center',
+              backgroundColor: stripeMode === 'add' ? theme.purple : theme.danger,
+            }}
+          >
+            <Text style={{ color: theme.textOnPurple, fontSize: markerWidth * 0.6, fontWeight: '700', lineHeight: markerWidth }}>
+              {m.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
     </View>
   );
 }

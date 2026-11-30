@@ -1,9 +1,11 @@
 import React from 'react';
 import { View } from 'react-native';
-import Svg, { Polygon } from 'react-native-svg';
+import Svg, { Polygon, Rect } from 'react-native-svg';
 import { DualGrid } from '../types/pattern';
 import { CellInfo, buildCells } from '../utils/diamondGrid';
 import { instructionRowIndexForCell } from '../utils/knotInstructions';
+import { stripedLayout, StripedCell } from '../utils/stripedCells';
+import { stripedRowNumbers } from '../utils/stripedDiagram';
 import { useTheme } from '../context/ThemeContext';
 
 // Same two-pass rendering BuildScreen uses (background diamonds, then
@@ -67,13 +69,20 @@ export default function PatternThumbnail({
 
   const fullMainRows = dualGrid.main.length;
   const fullMainCols = fullMainRows > 0 ? dualGrid.main[0].length : 0;
-  if (fullMainRows === 0 || fullMainCols === 0) return null;
+  const stripes = dualGrid.stripes ?? [];
+  if (fullMainRows === 0 || (fullMainCols === 0 && !stripes.length)) return null;
+
+  // With stripe rows the whole pattern is drawn, a band for each stripe.
+  const striped = stripes.length
+    ? stripedLayout(fullMainRows, fullMainCols, CELL_SIZE, stripes.map(s => s.after))
+    : null;
+  const rowNumbers = striped ? stripedRowNumbers(dualGrid) : null;
 
   const effectiveDiamondSize = fitWidth != null
-    ? Math.min(fitWidth / fullMainCols, MAX_FIT_DIAMOND_SIZE)
+    ? Math.min(fitWidth / (striped ? striped.width / CELL_SIZE : fullMainCols), MAX_FIT_DIAMOND_SIZE)
     : diamondSize;
 
-  const isCropped = fitWidth == null && maxCols != null && fullMainCols > maxCols;
+  const isCropped = !striped && fitWidth == null && maxCols != null && fullMainCols > maxCols;
   const mainCols  = isCropped ? maxCols! : fullMainCols;
   const mainRows  = fullMainRows;
 
@@ -82,12 +91,13 @@ export default function PatternThumbnail({
   const mainGrid = isCropped ? dualGrid.main.map(row => row.slice(0, mainCols)) : dualGrid.main;
   const gapGrid  = isCropped ? dualGrid.gap.map(row => row.slice(0, mainCols + 1)) : dualGrid.gap;
 
-  const svgWidth  = mainCols * CELL_SIZE;
+  const svgWidth  = striped ? striped.width : mainCols * CELL_SIZE;
   const svgHeight = mainRows * CELL_SIZE;
-  const renderedWidth  = mainCols * effectiveDiamondSize;
+  const renderedWidth  = (svgWidth / CELL_SIZE) * effectiveDiamondSize;
   const renderedHeight = mainRows * effectiveDiamondSize;
 
-  const cells = buildCells(mainRows, mainCols, CELL_SIZE);
+  const cells: (CellInfo & Partial<StripedCell>)[] =
+    striped ? striped.cells : buildCells(mainRows, mainCols, CELL_SIZE);
 
   function getCellColor(cell: CellInfo): string | null {
     const grid = cell.pass === 'main' ? mainGrid : gapGrid;
@@ -105,7 +115,7 @@ export default function PatternThumbnail({
       >
         {cells.map(cell => (
           <Polygon
-            key={'bg-' + cell.key}
+            key={'bg-' + (cell.id ?? cell.key)}
             points={cell.points}
             fill={EMPTY_FILL}
             stroke={STROKE}
@@ -116,11 +126,13 @@ export default function PatternThumbnail({
           const color = getCellColor(cell);
           if (!color) return null;
           const isDimmed = !!dimmedInstructionRows?.has(
-            instructionRowIndexForCell(cell.pass, cell.gc, fullMainCols)
+            rowNumbers
+              ? rowNumbers.cell(cell.section!, cell.pass, cell.gc)
+              : instructionRowIndexForCell(cell.pass, cell.gc, fullMainCols)
           );
           return (
             <Polygon
-              key={'fg-' + cell.key}
+              key={'fg-' + (cell.id ?? cell.key)}
               points={cell.points}
               fill={color}
               stroke={STROKE}
@@ -128,6 +140,20 @@ export default function PatternThumbnail({
               opacity={isDimmed ? 0.25 : 1}
             />
           );
+        })}
+        {striped?.bands.map(band => {
+          const color = stripes[band.index].color;
+          return Array.from({ length: striped.squares }, (_, n) => (
+            <Rect
+              key={`band-${band.index}-${n}`}
+              x={band.x} y={n * striped.side}
+              width={band.width} height={striped.side}
+              fill={color ?? EMPTY_FILL}
+              stroke={STROKE}
+              strokeWidth={0.75}
+              opacity={dimmedInstructionRows?.has(rowNumbers!.stripes[band.index]) ? 0.25 : 1}
+            />
+          ));
         })}
       </Svg>
     </View>

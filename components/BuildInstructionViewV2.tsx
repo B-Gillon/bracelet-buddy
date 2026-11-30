@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions } from 'react-native';
-import Svg, { Path, Polygon } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { Theme } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import { DualGrid, RowTechnique, RowTechniques, BuildProgress } from '../types/pattern';
@@ -8,6 +8,9 @@ import { buildInstructionRows, buildRawRows, candidatePositions, InstructionKnot
 import { edgeKey, computeContrastBorderColor } from '../utils/patternValidity';
 import { DiagramData, NO_BUILD } from '../utils/solver/diagram';
 import { rawRows } from '../utils/solver/lattice';
+import type { KnotType } from '../utils/solver/knots';
+import KnotArrow from './KnotArrow';
+import KnotLegend from './KnotLegend';
 
 // The Build Center detail page's main instructional view - ONE continuous
 // diagram for the whole pattern, matching how a real reference pattern
@@ -45,9 +48,9 @@ const KNOT_SIZE = 52;
 const BOUNDARY_DOT_SIZE = 14;
 const BOUNDARY_STRIP_HEIGHT = 56;
 const MARGIN_WIDTH = 84;
-const TOP_PAD = 24;
+export const TOP_PAD = 24;
 const SIDE_PAD = 30;
-const PHONE_WIDTH = 600;
+export const PHONE_WIDTH = 600;
 const PHONE_MARGIN_WIDTH = 80;
 const PHONE_MIN_ROW_HEIGHT = 34; // keeps the row label and done toggle apart
 const ARROW_LEN = 30;
@@ -63,7 +66,7 @@ const UNCONFIRMED_COLOR = '#8a8a94';
 
 // All sizes that depend on how much room there is. `scale` is 1 except on a
 // phone-width screen with a pattern too wide to fit at full size.
-function geometry(available: number | null, knotCount: number) {
+export function geometry(available: number | null, knotCount: number) {
   let spacing = KNOT_SPACING;
   if (available != null && knotCount > 0) {
     const room = available - PHONE_MARGIN_WIDTH;
@@ -93,26 +96,6 @@ function geometry(available: number | null, knotCount: number) {
     rowTopY: (i: number) => TOP_PAD + stripHeight + i * rowHeight,
   };
 }
-
-// A right-pointing block arrow (rectangular shaft + flared triangular
-// head, like a "->" road-sign glyph) centered on the origin - callers
-// position it with an SVG transform (translate to the knot's center, then
-// rotate), which is what actually guarantees pixel-perfect centering:
-// doing it this way instead of a text glyph inside a flexbox sidesteps
-// font-metric quirks (glyph side-bearings, ascent/descent asymmetry) that
-// made the old Unicode arrow look visually off-center inside its circle.
-const ARROW_TIP_X = ARROW_LEN / 2;
-const ARROW_TAIL_X = -ARROW_LEN / 2;
-const ARROW_HEAD_BASE_X = ARROW_TIP_X - ARROW_HEAD_LEN;
-const ARROW_POINTS = [
-  `${ARROW_TAIL_X},${-ARROW_SHAFT_HALF_WIDTH}`,
-  `${ARROW_HEAD_BASE_X},${-ARROW_SHAFT_HALF_WIDTH}`,
-  `${ARROW_HEAD_BASE_X},${-ARROW_HEAD_HALF_WIDTH}`,
-  `${ARROW_TIP_X},0`,
-  `${ARROW_HEAD_BASE_X},${ARROW_HEAD_HALF_WIDTH}`,
-  `${ARROW_HEAD_BASE_X},${ARROW_SHAFT_HALF_WIDTH}`,
-  `${ARROW_TAIL_X},${ARROW_SHAFT_HALF_WIDTH}`,
-].join(' ');
 
 export default function BuildInstructionView({
   dualGrid,
@@ -294,22 +277,25 @@ export default function BuildInstructionView({
     return segs;
   }, [boundaryRow, rows, start, g]);
 
-  // Arrow triangles for every real knot, drawn in their own SVG layer on
-  // top of the knot circles - see the ARROW_POINTS comment above for why
-  // this replaced the old text-glyph approach.
+  // One arrow for every real knot, drawn in their own SVG layer on top of the
+  // knot circles (see KnotArrow). What is tied comes from the build; only the
+  // old checker leaves it to the painted colors.
   const arrows = useMemo(() => {
-    const out: { key: string; x: number; y: number; deg: number; done: boolean }[] = [];
+    const out: { key: string; x: number; y: number; type: KnotType; done: boolean }[] = [];
     rows.forEach((row, i) => {
       const isDone = doneSet.has(row.index);
       const y = g.rowTopY(i) + g.rowHeight / 2;
       for (const knot of row.knots as InstructionKnot[]) {
         if (!knot.isKnot) continue;
-        const x = g.knotX(row.pass, knot.displayPos);
-        out.push({ key: knot.key, x, y, deg: knot.arrow === 'right' ? 45 : 135, done: isDone });
+        const type = diagram.knots
+          ? diagram.knots[`${i}:${knot.displayPos}`]
+          : knot.arrow === 'right' ? 'forward' : 'backward';
+        if (!type) continue; // no build, nothing to tie
+        out.push({ key: knot.key, x: g.knotX(row.pass, knot.displayPos), y, type, done: isDone });
       }
     });
     return out;
-  }, [rows, doneSet, g]);
+  }, [rows, doneSet, g, diagram]);
 
   const lineWidth = Math.max(1.5, 5 * g.scale);
   const dashedWidth = Math.max(1, 3.5 * g.scale);
@@ -328,6 +314,7 @@ export default function BuildInstructionView({
           ))}
         </View>
       )}
+      {!hideHeader && <KnotLegend />}
       <View style={s.container}>
         <View style={[s.marginCol, { height: totalHeight, width: g.marginWidth }]}>
           {rows.map((row, i) => {
@@ -484,14 +471,12 @@ export default function BuildInstructionView({
                 exact regardless of triangle size. */}
             <Svg width={diagramWidth} height={totalHeight} style={StyleSheet.absoluteFill}>
               {arrows.map(arrow => (
-                <Polygon
+                <KnotArrow
                   key={arrow.key}
-                  points={ARROW_POINTS}
-                  transform={`translate(${arrow.x}, ${arrow.y}) rotate(${arrow.deg}) scale(${g.scale})`}
-                  fill="#ffffff"
-                  stroke="#000000"
-                  strokeWidth={2.5}
-                  strokeLinejoin="round"
+                  type={arrow.type}
+                  x={arrow.x}
+                  y={arrow.y}
+                  scale={g.scale}
                   opacity={arrow.done ? 0.3 : 1}
                 />
               ))}
@@ -503,7 +488,7 @@ export default function BuildInstructionView({
   );
 }
 
-function makeStyles(theme: Theme) {
+export function makeStyles(theme: Theme) {
   return StyleSheet.create({
     outer: { width: '100%', alignItems: 'center' },
     container: { flexDirection: 'row' },

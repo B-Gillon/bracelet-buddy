@@ -9,7 +9,8 @@ import { checkBuildability, type WorkerLike } from './checkBuildability';
 import { toDiagramData } from './diagram';
 import { analyze } from './engine';
 import { rawRows, unpaintedCells } from './lattice';
-import { stripeTests } from './stripes.test.manual';
+import { knotTests, stripedArrowTests } from './knots.test.manual';
+import { stripeTests, tied } from './stripes.test.manual';
 import type { Grids, PatternInput, SolveResult } from './types';
 
 const backend = cadicalBackend();
@@ -163,6 +164,13 @@ async function main() {
 
   await golden();
   await stripeTests(check, (pattern) => analyze(pattern, backend, Date.now() + 20_000));
+  const generated = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((seed) => ({
+    name: `generated ${seed}`,
+    pattern: { ...tied(1 + (seed % 6), 2 + (seed % 5), seed), palette: ['R', 'B', 'G'] },
+  }));
+  const saved = ((globalThis as any).SOLVER_GOLDEN?.patterns ?? []).map((p: any) => ({ name: `golden #${p.display_number}`, pattern: p }));
+  await knotTests(check, run, [...generated, ...saved]);
+  await stripedArrowTests(check, (input) => analyze(input, backend, Date.now() + 20_000));
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) (globalThis as any).process.exitCode = 1;
 }

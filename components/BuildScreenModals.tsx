@@ -250,18 +250,22 @@ export function SavedModal({
 // algorithm). Reports either "looks buildable" or which starting positions
 // couldn't complete a valid string path through the pattern.
 export function CheckPatternModal({
-  visible, result, onClose,
+  visible, result, onClose, override,
 }: {
   visible: boolean;
   result: FeasibilityResult | null;
   onClose: () => void;
+  // said instead of `result`, for patterns with stripe rows
+  override?: { title: string; text: string } | null;
 }) {
   const { theme } = useTheme();
   const s = useMemo(() => makeStyles(theme), [theme]);
 
   const feasible = result?.feasible === true;
-  const title = !result ? 'Checking...' : feasible ? 'Looks Buildable!' : 'Possible Problem Found';
-  const description = !result
+  const title = override ? override.title : !result ? 'Checking...' : feasible ? 'Looks Buildable!' : 'Possible Problem Found';
+  const description = override
+    ? override.text
+    : !result
     ? ''
     : feasible
       ? "This pattern's colors trace all the way through cleanly - every string has a valid path from start to finish."
