@@ -9,6 +9,7 @@ import { checkBuildability, type WorkerLike } from './checkBuildability';
 import { toDiagramData } from './diagram';
 import { analyze } from './engine';
 import { rawRows, unpaintedCells } from './lattice';
+import { cloudSchemaTests } from '../cloudSchema.test.manual';
 import { knotTests, stripedArrowTests } from './knots.test.manual';
 import { spareTests } from './spare.test.manual';
 import { stripeTests, tied } from './stripes.test.manual';
@@ -173,6 +174,7 @@ async function main() {
   await knotTests(check, run, [...generated, ...saved]);
   await stripedArrowTests(check, (input) => analyze(input, backend, Date.now() + 20_000));
   await spareTests(check, (input) => analyze(input, backend, Date.now() + 20_000));
+  await cloudSchemaTests(check);
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) (globalThis as any).process.exitCode = 1;
 }

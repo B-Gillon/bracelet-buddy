@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import { normalizeStripes, stripesField } from './stripes';
+import { lacksColumn, withOptionalColumn, STRIPES_NOT_ONLINE, NAME_TAKEN } from './cloudSchema';
 import type { BuildSnapshot } from './buildSnapshot';
 import { PatternConfig, DualGrid, PatternGrid, Stripe, RowTechniques, BuildProgress } from '../types/pattern';
 
@@ -30,6 +31,11 @@ export type StartedPatternSummary = SavedPatternSummary & {
   buildStartedAt: number;
 };
 
+// What a list card needs, besides stripes (left out if the database has no such
+// column yet).
+const SUMMARY_COLUMNS =
+  'client_id, display_number, name, type, color_count, palette, cols, rows, updated_at, created_at, grid_main, grid_gap';
+
 // Upserts by (user_id, client_id) - matches the unique constraint on the
 // table, so re-saving the same pattern updates the existing row rather
 // than creating a duplicate. This is the one function used by both a
@@ -54,25 +60,30 @@ export async function savePattern(
   config: PatternConfig,
   dualGrid: DualGrid
 ): Promise<{ displayNumber: number | null; error: string | null }> {
-  const { error: upsertError } = await supabase
-    .from('patterns')
-    .upsert(
-      {
-        user_id: userId,
-        client_id: config.id,
-        name: config.name,
-        type: config.type,
-        color_count: config.colorCount,
-        palette: config.palette,
-        cols: config.cols,
-        rows: config.rows,
-        grid_main: dualGrid.main,
-        grid_gap: dualGrid.gap,
-        stripes: dualGrid.stripes ?? [],
-        updated_at: new Date(config.updatedAt).toISOString(),
-      },
-      { onConflict: 'user_id,client_id' }
-    );
+  const row = {
+    user_id: userId,
+    client_id: config.id,
+    name: config.name,
+    type: config.type,
+    color_count: config.colorCount,
+    palette: config.palette,
+    cols: config.cols,
+    rows: config.rows,
+    grid_main: dualGrid.main,
+    grid_gap: dualGrid.gap,
+    updated_at: new Date(config.updatedAt).toISOString(),
+  };
+  const upsert = (values: object) =>
+    supabase.from('patterns').upsert(values, { onConflict: 'user_id,client_id' });
+
+  let { error: upsertError } = await upsert({ ...row, stripes: dualGrid.stripes ?? [] });
+
+  // A database without the stripes column can still take a pattern that has
+  // none. One with stripes is refused, so they are never dropped silently.
+  if (lacksColumn(upsertError, 'stripes')) {
+    if (dualGrid.stripes?.length) return { displayNumber: null, error: STRIPES_NOT_ONLINE };
+    ({ error: upsertError } = await upsert(row));
+  }
 
   if (upsertError) {
     // The unique index on (user_id, lower(name)) raises a raw Postgres
@@ -80,7 +91,7 @@ export async function savePattern(
     // check (e.g. two tabs saving at once) - translate it into the same
     // kid-friendly message the live check shows.
     const message = upsertError.code === '23505'
-      ? 'You already have a bracelet with that name - try another one.'
+      ? NAME_TAKEN
       : upsertError.message;
     return { displayNumber: null, error: message };
   }
@@ -148,16 +159,17 @@ export async function deletePattern(
 export async function listPatterns(
   userId: string
 ): Promise<{ patterns: SavedPatternSummary[] | null; error: string | null }> {
-  const { data, error } = await supabase
-    .from('patterns')
-    .select('client_id, display_number, name, type, color_count, palette, cols, rows, updated_at, created_at, grid_main, grid_gap, stripes')
-    .eq('user_id', userId)
-    .is('deleted_at', null)
-    .order('display_number', { ascending: true });
+  const { data, error } = await withOptionalColumn('stripes', include =>
+    supabase
+      .from('patterns')
+      .select(include ? `${SUMMARY_COLUMNS}, stripes` : SUMMARY_COLUMNS)
+      .eq('user_id', userId)
+      .is('deleted_at', null)
+      .order('display_number', { ascending: true }));
 
   if (error) return { patterns: null, error: error.message };
 
-  const patterns: SavedPatternSummary[] = (data ?? []).map(row => ({
+  const patterns: SavedPatternSummary[] = ((data ?? []) as any[]).map(row => ({
     clientId: row.client_id,
     displayNumber: row.display_number,
     name: row.name,
@@ -205,17 +217,18 @@ export async function markBuildStarted(
 export async function listStartedPatterns(
   userId: string
 ): Promise<{ patterns: StartedPatternSummary[] | null; error: string | null }> {
-  const { data, error } = await supabase
-    .from('patterns')
-    .select('client_id, display_number, name, type, color_count, palette, cols, rows, updated_at, created_at, grid_main, grid_gap, stripes, build_started_at')
-    .eq('user_id', userId)
-    .is('deleted_at', null)
-    .not('build_started_at', 'is', null)
-    .order('build_started_at', { ascending: false });
+  const { data, error } = await withOptionalColumn('stripes', include =>
+    supabase
+      .from('patterns')
+      .select(`${SUMMARY_COLUMNS}, build_started_at${include ? ', stripes' : ''}`)
+      .eq('user_id', userId)
+      .is('deleted_at', null)
+      .not('build_started_at', 'is', null)
+      .order('build_started_at', { ascending: false }));
 
   if (error) return { patterns: null, error: error.message };
 
-  const patterns: StartedPatternSummary[] = (data ?? []).map(row => ({
+  const patterns: StartedPatternSummary[] = ((data ?? []) as any[]).map(row => ({
     clientId: row.client_id,
     displayNumber: row.display_number,
     name: row.name,

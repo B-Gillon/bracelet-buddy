@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Modal } from 'react-native';
 import { Theme } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import { FeasibilityResult } from '../utils/patternFeasibility';
+import { savedOnDeviceText } from '../utils/cloudSchema';
 
 // The four small, self-contained modals from BuildScreen.tsx: Start Over
 // confirm, Account Required, Save As New, and Saved (which offers to send
@@ -214,7 +215,7 @@ export function SavedModal({
           </Text>
           <Text style={s.modalText}>
             {cloudSaveError
-              ? "We'll sync it online once you're connected again. Want to build this bracelet now?"
+              ? savedOnDeviceText(cloudSaveError)
               : 'Want to build this bracelet now?'}
           </Text>
           {strongWarning && (
