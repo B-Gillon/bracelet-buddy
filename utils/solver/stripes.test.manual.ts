@@ -228,13 +228,13 @@ export async function stripeTests(check: Check, run: Run) {
 
   // a mixed design: a diagonal section, four white stripe rows, then the same
   // section turned end for end and top to bottom
-  const grid = (rows: string) => rows.split(' ').map((row) => [...row]);
-  const diagonal = { main: grid('BWPP WPPW PPWB PWBB WBBW BBWP'), gap: grid('BBWPP WWPPW PPPWB PPWBB WWBBW BBBWP BBWPP') };
-  const turned = (g: string[][]) => [...g].reverse().map((row) => [...row].reverse());
+  const painted = (rows: string) => rows.split(' ').map((row) => [...row]);
+  const diagonal = { main: painted('BWPP WPPW PPWB PWBB WBBW BBWP'), gap: painted('BBWPP WWPPW PPPWB PPWBB WWBBW BBBWP BBWPP') };
+  const endForEnd = (g: string[][]) => [...g].reverse().map((row) => [...row].reverse());
   const design = striped(12, [
     { type: 'diamonds', ...diagonal },
     ...stripes('WWWW'),
-    { type: 'diamonds', main: turned(diagonal.main), gap: turned(diagonal.gap) },
+    { type: 'diamonds', main: endForEnd(diagonal.main), gap: endForEnd(diagonal.gap) },
   ]);
   const mixed = await valid('diagonal, 4 white rows, diagonal turned', { ...design, palette: ['B', 'W', 'P'] });
   check(
