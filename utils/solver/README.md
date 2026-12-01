@@ -14,7 +14,9 @@ entry point. It never rejects.
   15 s to load) or any failure is `unresolved`, never `invalid`.
 - `reason`: for `unresolved`, `load`, `timeout` or `error`.
 - `conflictCells`: for `invalid`, painted cells that cannot all be matched.
-- `notice`: for `valid`, set when no build matches every painted end half-diamond.
+- `notice`: for `valid`, set when the build leaves a painted end half-diamond
+  unmatched. `notice.unproven` is set when that is not proven for every build
+  (the work limit below was reached).
 - `build`: for `valid`, the start strings and every edge color of one build. The
   same pattern gives the same build.
 
@@ -61,7 +63,13 @@ Build Center visit works offline. Renaming either file means updating it there.
 
 When no build matches every painted end middle half-diamond, ends are added one
 at a time in a fixed order while a build still exists. No further end can then be
-matched, but this is not guaranteed to be the largest possible number. The
+matched, but this is not guaranteed to be the largest possible number.
+
+Each attempt (all ends at once, then each end) is limited to
+`HALF_DIAMOND_CONFLICT_LIMIT` conflicts (`engine.ts`). Past it the end is left
+out, so "as many as can be found within a fixed effort". The limit counts work,
+not time, so the same pattern gives the same build on every device. The
+logic-solver fallback cannot count conflicts and ignores it. The
 Python prototype does not try: it returns any valid build in that case.
 
 ## Test

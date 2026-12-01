@@ -149,6 +149,11 @@ async function conflictOf(lat: Lattice, backend: Backend, deadline: number) {
   }
 }
 
+// SETTING: the most work spent on one attempt to match painted end or seam
+// half-diamonds, counted in conflicts (dead ends in the search), not time, so
+// that every device gives the same build.
+export const HALF_DIAMOND_CONFLICT_LIMIT = 10_000;
+
 // A totalizer: out[j] is true whenever at least j+1 of the inputs are true.
 function totalizer(sat: Sat, inputs: number[]): number[] {
   if (inputs.length <= 1) return inputs;
@@ -223,9 +228,10 @@ function otherSideReasons(m: Model, others: number[], sides: boolean[], hard: nu
 
 // One build. Every verdict cell and stripe is matched. Then the sides are chosen,
 // and then, with the sides fixed, as many soft half-diamonds as can be added one
-// by one in a fixed order (all of them when some such build matches all). null if
-// the time limit cut the choice short.
-async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, deadline: number) {
+// by one in a fixed order (all of them when some such build matches all). Each
+// of these attempts is given up past `conflictLimit`, and the half-diamond is
+// then left out. null if the time limit cut the choice short.
+async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, deadline: number, conflictLimit: number) {
   const nodes = allNodes(lat);
   const { m, keep } = await switchable(lat, backend, nodes);
   try {
@@ -245,14 +251,20 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
       fixed = sides.assumed;
       everything = [...fixed, ...ends.map((i) => keep[i])];
     }
+    // 'unknown' before the deadline means the conflict limit was reached
+    const limit = ends.length ? conflictLimit : undefined;
+    const timedOut = () => Date.now() >= deadline;
+    let proven = false; // that no build with these sides matches every half-diamond
     let assumed = everything;
-    let status = m.sat.solve(assumed, deadline);
-    const allMatch = status === 'sat';
-    if (status === 'unsat') {
+    let status = m.sat.solve(assumed, deadline, limit);
+    if (status === 'unknown' && timedOut()) return null;
+    if (status !== 'sat' && ends.length) {
+      proven = status === 'unsat';
       assumed = fixed;
       for (const i of ends) {
-        status = m.sat.solve([...assumed, keep[i]], deadline);
-        if (status === 'unknown') return null;
+        status = m.sat.solve([...assumed, keep[i]], deadline, limit);
+        if (status === 'unknown' && timedOut()) return null;
+        if (status === 'unsat') proven = true;
         if (status === 'sat') assumed = [...assumed, keep[i]];
       }
       status = m.sat.solve(assumed, deadline);
@@ -283,12 +295,10 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
     });
     if (lat.sectioned) build.sections = sections;
     else build.edges = (sections[0] as Extract<BuildSection, { type: 'diamonds' }>).edges;
-    const unmatched = allMatch
-      ? []
-      : ends
-          .map((i) => nodes[i])
-          .filter((n) => !paintEdges(n).some((e) => colorOf(e) === n.color))
-          .map((n) => nodeCell(lat, n));
+    const unmatched = ends
+      .map((i) => nodes[i])
+      .filter((n) => !paintEdges(n).some((e) => colorOf(e) === n.color))
+      .map((n) => nodeCell(lat, n));
     // asked last: these solves replace the model that was read above
     const sides = lat.stripes.map((s) => fromRight.get(s.section) === true);
     const others = sides.map((_, i) => i).filter((i) => sides[i] !== (preferred === 'right'));
@@ -298,7 +308,9 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
       const part = sections.find((x) => x.section === lat.stripes[i].section);
       if (part?.type === 'stripe') part.otherSide = reason;
     }
-    return { build, notice: { applies: !allMatch, cells: unmatched }, ...(lat.stripes.length && { sideChanges }) };
+    const applies = unmatched.length > 0;
+    const notice: SolveResult['notice'] = { applies, cells: unmatched, ...(applies && !proven && { unproven: true }) };
+    return { build, notice, ...(lat.stripes.length && { sideChanges }) };
   } finally {
     m.sat.dispose();
   }
@@ -311,6 +323,7 @@ export async function analyze(
   backend: Backend,
   deadline: number,
   onInvalid?: (partial: SolveResult) => void,
+  limits: { halfDiamondConflicts?: number } = {}, // tests only; the app uses the settings
 ): Promise<SolveResult> {
   const started = Date.now();
   const out = unresolvedResult();
@@ -325,7 +338,8 @@ export async function analyze(
     if (lat.sectioned) out.conflictStripes = conflict.stripes;
   } else if (status === 'sat') {
     const preferred = ('sections' in pattern && pattern.preferredSide) || 'left';
-    const chosen = await chooseBuild(lat, backend, preferred, deadline);
+    const conflictLimit = limits.halfDiamondConflicts ?? HALF_DIAMOND_CONFLICT_LIMIT;
+    const chosen = await chooseBuild(lat, backend, preferred, deadline, conflictLimit);
     if (chosen) Object.assign(out, { verdict: 'valid', ...chosen });
   }
   return finish();

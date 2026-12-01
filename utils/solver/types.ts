@@ -67,8 +67,10 @@ export type SolveResult = {
   conflictCells: CellRef[];
   // invalid only: section numbers of the stripes among the conflicts
   conflictStripes?: number[];
-  // valid only: applies when no build matches every painted end half-diamond.
-  notice: { applies: boolean; cells: CellRef[] };
+  // valid only: applies when the build leaves a painted end half-diamond
+  // unmatched; cells lists them. unproven is set when the search reached its
+  // work limit, so another build might match them all. Without it, none does.
+  notice: { applies: boolean; cells: CellRef[]; unproven?: boolean };
   build: ChosenBuild | null; // valid only
   // valid only, patterns with stripes: how often the side differs from the
   // previous stripe's. No build has fewer.

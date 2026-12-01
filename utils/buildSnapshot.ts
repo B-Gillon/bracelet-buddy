@@ -32,7 +32,7 @@ export type BuildSnapshot = {
   start: number[];
   edges: number[];
   sections?: SnapshotSection[];
-  notice: { applies: boolean; cells: CellRef[] };
+  notice: SolveResult['notice'];
   sideChanges?: number;
 };
 
@@ -187,7 +187,9 @@ export function carryOver(snapshot: BuildSnapshot, grid: DualGrid): BuildSnapsho
       unmatched.push(now.lat.sectioned ? { ...at, section: part.section } : at);
     }
   });
-  const notice = toStoredCells({ ...result, notice: { applies: unmatched.length > 0, cells: unmatched } }, now.offsets).notice;
+  const applies = unmatched.length > 0;
+  const judged = { applies, cells: unmatched, ...(applies && snapshot.notice.unproven && { unproven: true }) };
+  const notice = toStoredCells({ ...result, notice: judged }, now.offsets).notice;
   const all = [...colors];
   const paint = paintOf(grid, numberer(all));
   return { ...carried, colors: all, paint, notice };

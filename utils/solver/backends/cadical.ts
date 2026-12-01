@@ -15,11 +15,11 @@ export function cadicalBackend(locateWasm?: string): Backend {
       return {
         newVar: () => ++vars,
         add: (clause) => solver.addClause(clause),
-        solve(assumptions, deadline) {
+        solve(assumptions, deadline, conflicts) {
           if (Date.now() >= deadline) return 'unknown';
           last = assumptions;
           solver.setTerminate(() => Date.now() >= deadline);
-          const s = solver.solve({ assumptions });
+          const s = solver.solve({ assumptions, ...(conflicts !== undefined && { conflicts }) });
           return s === 'satisfiable' ? 'sat' : s === 'unsatisfiable' ? 'unsat' : 'unknown';
         },
         value: (v) => solver.value(v),

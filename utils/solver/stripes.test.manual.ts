@@ -487,6 +487,10 @@ async function keptBuilds(check: Check, run: (p: any) => Promise<SolveResult>) {
     JSON.stringify(ends.notice.cells) === JSON.stringify([{ grid: 'gap', row: 2, col: 0 }]) &&
     JSON.stringify(snapshotResult(ends).build) === JSON.stringify(snapshotResult(saved).build), JSON.stringify(ends?.notice));
   check('kept: painting it back clears the notice', !!ends && carryOver(ends, grid)?.notice.applies === false);
+  const doubted = { ...saved, notice: { applies: true, cells: [], unproven: true as const } };
+  check('kept: an unproven notice stays unproven', snapshotResult(doubted).notice.unproven === true &&
+    carryOver(doubted, end)?.notice.unproven === true);
+  check('kept: no unproven flag without a notice', carryOver(doubted, grid)?.notice.unproven === undefined);
 
   // wherever the old build is carried over, the new painting can be built and the
   // notice is no longer than a new solve needs

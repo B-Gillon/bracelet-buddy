@@ -94,6 +94,9 @@ async function main() {
   check('end half-diamond gives a notice', c.verdict === 'valid' && c.notice.applies, c.verdict);
   check('notice names the cell', JSON.stringify(c.notice.cells) === JSON.stringify([{ grid: 'gap', row: 1, col: 2 }]));
   checkDiagram('notice pattern', odd, c);
+  check('a notice the search proved carries no flag', c.notice.unproven === undefined);
+
+  await effortLimit();
 
   // end middle half-diamonds never change the verdict
   const middle = JSON.parse(JSON.stringify(bad)) as PatternInput;
@@ -177,6 +180,40 @@ async function main() {
   await cloudSchemaTests(check);
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) (globalThis as any).process.exitCode = 1;
+}
+
+// A buildable pattern (made up) on which showing whether one end half-diamond
+// can also match takes far more work than finding the build.
+async function effortLimit() {
+  const rows = (text: string) => text.split(' ').map((row) => [...row]);
+  const hard = grids(
+    rows('RRRRRRRRRRRBRRRRRRGGGRRGR RRRGGRRRRRRRRRGGBGRBRBGGG BBGBRBRGGRRGGGRRGBBRRGBBR ' +
+      'GRGRRRGGGGGGGGGRRRRRRRGRB RRGGGRGGGRRGRRRGRGGGGRRRR GBRRRGRRRGRRGRGRRRBBBRBGG ' +
+      'BGRRBRRRRGGGRGGRGBRRRBRRG GRGGRRBBGRRRRRRGGRGRRRBRR GRRBRBBGBRBBBBBRRBRBRBBRB ' +
+      'RGGRBGRRBBBBGBGBBBGGRGRBG RBBGGBBGGBGBBBBBBGRRBGGGG'),
+    rows('RRRRRRRRRRRRRBBBRRRRRGGGRR BRRRRRRRRBBRBRRRBRGGGRRRGB GRRGBRBBBRRRRRGGRGGBGBGGGG ' +
+      'GGGBRRRGGGGGGGGRGRRRRRRRRG BRRGGRGGRGRGGGRRRRRRGGGRRG BRGRRGRRGGGRGRRRGRGRGRRBGR ' +
+      'RGGRRRRRRRRGGGGGRGBBRRRRRR GGRBBBGRRGRGRGGRRBRGRGBGRB RBBBRBBBBGGRRRRBBGRBBRRRBR ' +
+      'BGRRRRGGGBRBBBGBRRGGBBBBRR GGRGBGBRBBBGBBBGBBRGRBRGBR RRBGGGGBGGBBBBBBBBBRGGGGGB'),
+  );
+  const started = Date.now();
+  const first = await run(hard);
+  const seconds = (Date.now() - started) / 1000;
+  check('effort limit: a hard half-diamond does not hold up "valid"', first.verdict === 'valid' && seconds < 10, `${first.verdict} ${seconds}s`);
+  if (first.verdict !== 'valid') return;
+  checkDiagram('effort limit', hard, first);
+  check(
+    'effort limit: the half-diamond given up on is listed, as not proven',
+    first.notice.applies && first.notice.cells.length === 1 && first.notice.unproven === true,
+    JSON.stringify(first.notice),
+  );
+  const second = await cadicalBackendRun(hard);
+  check('effort limit: same pattern, same build and notice',
+    JSON.stringify([first.build, first.notice]) === JSON.stringify([second.build, second.notice]));
+  // with almost no effort allowed it is still valid, and the notice is what the build leaves out
+  const tight = await analyze(hard, backend, Date.now() + 20_000, undefined, { halfDiamondConflicts: 1 });
+  check('effort limit: a tiny limit is still valid', tight.verdict === 'valid' && !!tight.build);
+  check('effort limit: a notice only when something is left out', tight.notice.applies === tight.notice.cells.length > 0);
 }
 
 // a second solver module, loaded separately from the first

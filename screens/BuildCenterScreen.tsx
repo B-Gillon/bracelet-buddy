@@ -554,8 +554,9 @@ export default function BuildCenterScreen({
                   {result?.notice.applies && (
                     <View style={s.notice}>
                       <Text style={s.blockedText}>
-                        No build can match all of the painted end half-diamonds. Some ends will look
-                        different from your painting.
+                        {result.notice.unproven
+                          ? 'Some ends will look different from your painting.'
+                          : 'No build can match all of the painted end half-diamonds. Some ends will look different from your painting.'}
                       </Text>
                     </View>
                   )}
