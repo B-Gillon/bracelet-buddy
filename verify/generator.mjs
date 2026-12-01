@@ -1,6 +1,6 @@
 // Random patterns that can be tied by construction: a random build is tied in
 // the simulator and the result is painted. Everything follows from the seed.
-import { KNOTS, pairStarts, paintedColors, simulate, simulatePattern } from './simulator.mjs';
+import { asSections, cellKey, KNOTS, pairStarts, paintedColors, simulate, simulatePattern, softCells } from './simulator.mjs';
 
 // Width = knots across a full row, as in the app. Strings = 2 x width; the app
 // and the solver have no odd string counts.
@@ -255,4 +255,63 @@ export function unknownMedium(seed, how, options = MEDIUM) {
     }
   }
   return { seed, how, strings: base.strings, kind: base.kind, knotRows: base.knotRows, painting };
+}
+
+// ---- Set 4: large sizes ----
+
+// Every pairing of these is one size class.
+export const LARGE = { strings: [22, 26, 30], rows: [50, 75, 100] };
+export const LARGE_CLASSES = LARGE.strings.flatMap((strings) => LARGE.rows.map((rows) => ({ strings, rows })));
+export const LARGE_KINDS = ['plain', 'plain', 'stripes only', 'mixed'];
+
+// Buildable by definition, with the class's strings and at most its rows (a
+// plain pattern has an odd number of rows; the others may stop up to 4 short).
+export function generateLarge(seed, { strings, rows }, kind) {
+  const rng = random(seed ^ 0x1a29e);
+  const parts = mediumShape(rng, kind, { minRows: kind === 'plain' ? rows - 1 - (rows % 2) : rows - 4, maxRows: rows });
+  const colors = MEDIUM_COLORS.slice(0, rng.int(2, MEDIUM_COLORS.length));
+  let tied;
+  do tied = tieShape(strings, parts, rng, colors, rng.pick([false, false, false, 'few', true]), sideStyle(rng));
+  while (paintedColors(tied.painting).size < 2);
+  const result = { seed, strings, ...tied, ...describe(tied.painting, tied.build), kind };
+  result.colors = paintedColors(tied.painting).size;
+  return kind === 'plain' ? asPlain(result) : result;
+}
+
+// Near-miss: a buildable pattern with ONE cell (or stripe) that decides
+// buildability changed to another color painted in it. May or may not still be
+// buildable. The seams' half-diamonds never decide, so they are not picked.
+export function nearMiss(seed, size, kind) {
+  const base = generateLarge(seed, size, kind);
+  const rng = random(seed ^ 0x2ea12155);
+  const painting = JSON.parse(JSON.stringify(base.painting));
+  const colors = [...paintedColors(painting)];
+  const sections = painting.sections ?? [{ type: 'diamonds', ...painting }];
+  const pattern = asSections(painting);
+  const deciding = sections.flatMap((section, s) => {
+    if (section.type === 'stripe') return [{ s, where: `section ${s + 1}, stripe` }];
+    const soft = new Set(softCells(pattern, s).map(cellKey));
+    return ['main', 'gap'].flatMap((grid) =>
+      section[grid].flatMap((line, row) =>
+        line.map((_, col) => ({ s, grid, row, col, where: `section ${s + 1}, ${grid}[${row}][${col}]` }))
+          .filter((cell) => !soft.has(cellKey({ section: s, ...cell })))));
+  });
+  const cell = rng.pick(deciding);
+  const target = cell.grid ? sections[cell.s][cell.grid][cell.row] : sections[cell.s];
+  const at = cell.grid ? cell.col : 'color';
+  const was = target[at];
+  target[at] = rng.pick(colors.filter((c) => c !== was));
+  return { seed, how: 'one change', changed: `${cell.where}: ${was} to ${target[at]}`, strings: base.strings, kind, knotRows: base.knotRows, painting };
+}
+
+export function randomLarge(seed, size, kind) {
+  const base = generateLarge(seed, size, kind);
+  const rng = random(seed ^ 0x7a11ed);
+  const painting = JSON.parse(JSON.stringify(base.painting));
+  const colors = [...paintedColors(painting)];
+  for (const section of painting.sections ?? [painting]) {
+    if (section.type === 'stripe') section.color = rng.pick(colors);
+    else for (const grid of [section.main, section.gap]) for (const line of grid) line.forEach((_, i) => (line[i] = rng.pick(colors)));
+  }
+  return { seed, how: 'all random', strings: base.strings, kind, knotRows: base.knotRows, painting };
 }

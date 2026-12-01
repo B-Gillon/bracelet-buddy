@@ -6,7 +6,9 @@
     npm run test:verify -- set=2 count=1000
     npm run test:verify -- set=3                 Set 3: medium sizes, 20
     npm run test:verify -- set=3 count=1000 random=100
-    npm run test:verify -- seed=17               rerun one pattern (add set=2 or set=3)
+    npm run test:verify -- set=4                 Set 4: large sizes, quick (a few minutes)
+    npm run test:verify -- set=4 count=180 near=720 random=45     full (about 1 hour)
+    npm run test:verify -- seed=17               rerun one pattern (add set=2, 3 or 4)
 
 Other options: `first=101` (first seed), `random=50` (random paintings),
 `max-rows=20` (rows; Set 3: 50), `timeout=20` (seconds), `brute=no`. The same seed gives
@@ -55,10 +57,25 @@ A witness can prove a choice wrong, never right. "To avoid extra changes" is
 mostly unconfirmed, and a solver that said it for every row would pass. "Invalid"
 cannot be checked at these sizes.
 
+## Set 4: large sizes
+
+22, 26 and 30 strings by up to 50, 75 and 100 rows; plain, stripes only, mixed.
+
+- Generated patterns get the same checks as Set 3.
+- Near-miss: one cell or stripe that decides buildability is changed.
+- "invalid" is compared with the `ortools-solver` prototype (`prototypes/ortools`,
+  needs Python with `ortools`; `python=...` names the interpreter). It has no
+  stripes, so stripe patterns are not compared. Without OR-Tools it is skipped
+  and says so.
+- Same pattern, same answer: solved again fresh, by a reused solver, and with too
+  little time (must be "unresolved" or the same build).
+- Time and memory by size, measured in Node, not in a browser. `near=` is the
+  number of near-misses.
+
 ## Widths
 
 Width is knots across a full row, strings = 2 x width. Set 1: widths 2, 3, 4, 5,
-7, 9. Set 2: widths 2 to 5. Set 3: widths 6 to 10. The app and solver have no odd string counts.
+7, 9. Set 2: widths 2 to 5. Set 3: widths 6 to 10. Set 4: widths 11, 13, 15. The app and solver have no odd string counts.
 
 ## Not covered
 

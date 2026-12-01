@@ -39,7 +39,7 @@ export async function load(args) {
   };
 
   // A fresh thread per pattern, through the app's own entry point.
-  const createWorker = () => {
+  const makeWorker = (measure) => () => {
     const thread = new Worker(new URL('./solver-thread.mjs', import.meta.url), { workerData: { bundle: bundleUrl } });
     let stopped = false;
     const port = {
@@ -51,16 +51,22 @@ export async function load(args) {
         thread.terminate();
       },
     };
-    thread.on('message', (data) => port.onmessage?.({ data }));
+    thread.on('message', (data) => {
+      if (data.type === 'memory') return void Object.assign(measure, { wasm: data.wasm, heap: data.heap });
+      // when "invalid" was proven, before any search for what to highlight
+      if (data.type === 'invalid') measure.provenAt = data.result.seconds;
+      port.onmessage?.({ data });
+    });
     thread.on('error', (error) => port.onerror?.(error));
     thread.on('exit', (code) => stopped || port.onerror?.({ message: `solver thread exited (${code})` }));
     return port;
   };
-  const solve = async (painting, preferredSide) => {
+  // measure, if given, is filled with the solver's memory and time to "invalid"
+  const solve = async (painting, preferredSide, measure = {}) => {
     try {
       const grids = painting.sections ? { strings: painting.strings, sections: painting.sections } : painting;
       return await solver.checkBuildability(grids, [...paintedColors(painting)], {
-        createWorker,
+        createWorker: makeWorker(measure),
         timeLimitMs: args.timeout * 1000,
         preferredSide,
       });
@@ -71,12 +77,13 @@ export async function load(args) {
 
   // In-process, for the many small brute-force comparisons.
   const backend = solver.cadicalBackend();
-  const direct = async (painting, preferredSide) => {
+  const asInput = (painting, preferredSide) => ({ ...painting, palette: [...paintedColors(painting)], preferredSide });
+  const direct = async (painting, preferredSide, ms = args.timeout * 1000) => {
     try {
       return await solver.analyze(
-        { ...painting, palette: [...paintedColors(painting)], preferredSide },
+        asInput(painting, preferredSide),
         backend,
-        Date.now() + args.timeout * 1000,
+        Date.now() + ms,
       );
     } catch (error) {
       return { verdict: `crash (${error.message})` };
@@ -91,5 +98,5 @@ export async function load(args) {
     writeFileSync(join(out, `${name}-report.txt`), report.join('\n') + '\n');
   };
 
-  return { log, solve, direct, save };
+  return { log, solve, direct, save, asInput, bundle };
 }
