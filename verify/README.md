@@ -4,10 +4,12 @@
     npm run test:verify -- count=1000
     npm run test:verify -- set=2                 Set 2: stripes and mixed, 20
     npm run test:verify -- set=2 count=1000
-    npm run test:verify -- seed=17               rerun one pattern (add set=2 for Set 2)
+    npm run test:verify -- set=3                 Set 3: medium sizes, 20
+    npm run test:verify -- set=3 count=1000 random=100
+    npm run test:verify -- seed=17               rerun one pattern (add set=2 or set=3)
 
 Other options: `first=101` (first seed), `random=50` (random paintings),
-`max-rows=20` (rows), `timeout=20` (seconds), `brute=no`. The same seed gives
+`max-rows=20` (rows; Set 3: 50), `timeout=20` (seconds), `brute=no`. The same seed gives
 the same pattern only with the same `max-rows` and the same generator version.
 
 Results are saved in `verify/output/` (ignored by git).
@@ -35,10 +37,28 @@ the solver unless the solver had the same mistake.
   patterns only against the generator's own build.
 - Starting strings use only painted colors.
 
+## Set 3: medium sizes
+
+12 to 20 strings, 8 to 50 rows, 2 to 6 colors; plain, stripes only and mixed.
+Brute force cannot reach them. Instead every build the simulator has tied (the
+generator's, and the solver's own answer for the other preferred side) is a
+witness, and no answer may:
+
+- use more side changes than a witness;
+- with as many, do worse for the preferred side;
+- say a row's other side is required when a witness has the preferred side there
+  after the same earlier sides;
+- with the same sides, leave a half-diamond unmatched that the witness matches
+  along with all the ones the answer matches.
+
+A witness can prove a choice wrong, never right. "To avoid extra changes" is
+mostly unconfirmed, and a solver that said it for every row would pass. "Invalid"
+cannot be checked at these sizes.
+
 ## Widths
 
 Width is knots across a full row, strings = 2 x width. Set 1: widths 2, 3, 4, 5,
-7, 9. Set 2: widths 2 to 5. The app and solver have no odd string counts.
+7, 9. Set 2: widths 2 to 5. Set 3: widths 6 to 10. The app and solver have no odd string counts.
 
 ## Not covered
 

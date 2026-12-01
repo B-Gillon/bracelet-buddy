@@ -91,13 +91,11 @@ function shape(rng, maxRows) {
 // Ties a random build for a shape: random knots and a random side for every
 // stripe. Half-diamonds that do not decide are painted from a string that is
 // there, or with scramble from any painted color: still tieable.
-function tieShape(strings, parts, rng, colors, scramble) {
+function tieShape(strings, parts, rng, colors, scramble, nextSide = () => rng.pick(['left', 'right'])) {
   const N = strings / 2;
   const build = {
     start: Array.from({ length: strings }, () => rng.pick(colors)),
-    sections: parts.map((L) =>
-      L ? { rows: randomKnots(rng, strings, L) } : { side: rng.pick(['left', 'right']) },
-    ),
+    sections: parts.map((L) => (L ? { rows: randomKnots(rng, strings, L) } : { side: nextSide() })),
   };
   const blank = {
     strings,
@@ -110,17 +108,25 @@ function tieShape(strings, parts, rng, colors, scramble) {
   const { shown, soft } = simulatePattern(blank, build);
   const pattern = { strings, sections: parts.map((L, i) => ({ type: L ? 'diamonds' : 'stripe', ...shown[i] })) };
   for (const cell of soft) pattern.sections[cell.section].gap[cell.row][cell.col] = rng.pick(cell.strings);
-  const scrambled = scramble && soft.length > 0;
+  const scrambled = Boolean(scramble) && soft.length > 0;
   if (scrambled) {
     const painted = [...paintedColors(pattern)];
-    for (const cell of soft) pattern.sections[cell.section].gap[cell.row][cell.col] = rng.pick(painted);
+    const repaint = (cell, from) => from.length && (pattern.sections[cell.section].gap[cell.row][cell.col] = rng.pick(from));
+    if (scramble === 'few') {
+      // one to three of them, to a color neither string there has: the build
+      // then matches all the others, which makes it a sharp witness
+      for (let n = rng.int(1, 3); n > 0; n--) {
+        const cell = rng.pick(soft);
+        repaint(cell, painted.filter((c) => !cell.strings.includes(c)));
+      }
+    } else for (const cell of soft) repaint(cell, painted);
   }
   // Rule: a string may only be a color painted somewhere. A string of any
   // other color never decides a cell, so it can be any painted color instead.
   const painted = paintedColors(pattern);
   const spare = [...painted][0];
   build.start = build.start.map((c) => (painted.has(c) ? c : spare));
-  return { painting: pattern, build, scrambled };
+  return { painting: pattern, build, scrambled, repaint: scrambled ? (scramble === 'few' ? 'few' : 'all') : 'none' };
 }
 
 export const tiedShape = (strings, parts, rng) =>
@@ -163,4 +169,90 @@ export function randomStriped(seed, options = {}) {
     ),
   };
   return { seed, strings: base.strings, painting, ...describe(painting) };
+}
+
+// ---- Set 3: medium sizes ----
+
+const MEDIUM_COLORS = [...COLORS, 'c6'];
+export const MEDIUM = { widths: [6, 7, 8, 9, 10], minRows: 8, maxRows: 50 };
+
+const rowsOf = (parts) => parts.reduce((sum, L) => sum + (L ? 2 * L - 1 : 1), 0);
+
+// Plain: one diamond section. Stripes only: all stripe rows. Mixed: both, with
+// no two diamond sections touching.
+function mediumShape(rng, kind, { minRows, maxRows }) {
+  if (kind === 'plain') return [rng.int(Math.ceil((minRows + 1) / 2), Math.floor((maxRows + 1) / 2))];
+  const target = rng.int(minRows, maxRows);
+  if (kind === 'stripes only') return Array.from({ length: target }, () => 0);
+  for (;;) {
+    const parts = [];
+    let diamonds = rng.int(0, 1) === 1;
+    while (rowsOf(parts) < target) {
+      if (diamonds) parts.push(rng.int(1, 8));
+      else for (let n = rng.int(1, 6); n > 0; n--) parts.push(0);
+      diamonds = !diamonds;
+    }
+    if (rowsOf(parts) <= maxRows && parts.includes(0) && parts.some((L) => L > 0)) return parts;
+  }
+}
+
+// How the generator's build chooses stripe sides: at random (many turn-backs),
+// in runs (a few), or all from one side (none).
+function sideStyle(rng) {
+  const style = rng.pick(['random', 'runs', 'runs', 'steady']);
+  let side = rng.pick(['left', 'right']);
+  return () => {
+    const turn = style === 'random' ? rng.int(0, 1) === 1 : style === 'runs' && rng.int(1, 6) === 1;
+    if (turn) side = side === 'left' ? 'right' : 'left';
+    return side;
+  };
+}
+
+// A plain pattern is returned in the plain layout, as the app sends it.
+const asPlain = (tied) => ({
+  ...tied,
+  painting: { main: tied.painting.sections[0].main, gap: tied.painting.sections[0].gap },
+});
+
+export function generateMedium(seed, options = MEDIUM) {
+  const rng = random(seed ^ 0x3ed10b5);
+  const strings = 2 * rng.pick(options.widths);
+  const kind = rng.pick(['plain', 'stripes only', 'mixed', 'mixed']);
+  const parts = mediumShape(rng, kind, options);
+  const colors = MEDIUM_COLORS.slice(0, rng.int(2, MEDIUM_COLORS.length));
+  let tied;
+  // at least two colors must end up painted
+  do tied = tieShape(strings, parts, rng, colors, rng.pick([false, false, false, 'few', true]), sideStyle(rng));
+  while (paintedColors(tied.painting).size < 2);
+  const result = { seed, strings, ...tied, ...describe(tied.painting, tied.build), kind };
+  result.colors = paintedColors(tied.painting).size;
+  return kind === 'plain' ? asPlain(result) : result;
+}
+
+// Not known to be tieable: a generated pattern with one cell or stripe changed,
+// or with every cell random.
+export function unknownMedium(seed, how, options = MEDIUM) {
+  const rng = random(seed ^ 0x7a11ed);
+  const base = generateMedium(seed, options);
+  const painting = JSON.parse(JSON.stringify(base.painting));
+  const colors = [...paintedColors(painting)];
+  const sections = painting.sections ?? [{ type: 'diamonds', ...painting }];
+  if (how === 'one change') {
+    const section = rng.pick(sections);
+    if (section.type === 'stripe') {
+      const others = colors.filter((c) => c !== section.color);
+      if (others.length) section.color = rng.pick(others);
+    } else {
+      const line = rng.pick(rng.pick([section.main, section.gap]));
+      const at = rng.int(0, line.length - 1);
+      const others = colors.filter((c) => c !== line[at]);
+      if (others.length) line[at] = rng.pick(others);
+    }
+  } else {
+    for (const section of sections) {
+      if (section.type === 'stripe') section.color = rng.pick(colors);
+      else for (const grid of [section.main, section.gap]) for (const line of grid) line.forEach((_, i) => (line[i] = rng.pick(colors)));
+    }
+  }
+  return { seed, how, strings: base.strings, kind: base.kind, knotRows: base.knotRows, painting };
 }
