@@ -316,9 +316,6 @@ export default function BuildInstructionView({
           ))}
         </View>
       )}
-      {!hideHeader && !!diagram.spare && (
-        <Text style={s.spareLine}>{diagram.spare} of these strings can be any color.</Text>
-      )}
       {!hideHeader && <KnotLegend />}
       <View style={[s.container, isPhone && s.containerPhone]}>
         <View style={[s.marginCol, { height: totalHeight, width: g.marginWidth }]}>
@@ -523,7 +520,6 @@ export function makeStyles(theme: Theme) {
       elevation: 3,
     },
     tallyCount: { fontSize: 13, fontWeight: '600', color: theme.textMuted },
-    spareLine: { fontSize: 13, color: theme.textSubtle, textAlign: 'center', marginTop: -12, marginBottom: 16 },
 
     // above the diagram, which the checkboxes' touch areas reach into
     marginCol: { width: MARGIN_WIDTH, position: 'relative', flexShrink: 0, zIndex: 1 },

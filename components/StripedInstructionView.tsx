@@ -85,9 +85,6 @@ export default function StripedInstructionView({
           </View>
         ))}
       </View>}
-      {!hideHeader && diagram.spare > 0 && (
-        <Text style={s.spareLine}>{diagram.spare} of these strings can be any color.</Text>
-      )}
       {!hideHeader && rows.some(r => r.kind === 'knots') && <KnotLegend />}
       <View style={[s.container, isPhone && s.containerPhone]}>
         <View style={[s.marginCol, { height, width: g.marginWidth }]}>
