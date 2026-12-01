@@ -27,7 +27,8 @@ export async function set3(args, { log, solve }) {
     const from = performance.now();
     const result = await solve(pattern.painting, preferred);
     // an "invalid" with no cells: the search for what to highlight did not finish
-    const noCells = result.verdict === 'invalid' && !result.conflictCells.length && !result.conflictStripes?.length;
+    // (patterns with stripes are never searched for what to highlight)
+    const noCells = result.verdict === 'invalid' && !pattern.painting.sections && !result.conflictCells.length;
     times.push({ group, wall: (performance.now() - from) / 1000, solving: result.seconds ?? 0, noCells, verdict: result.verdict, pattern, preferred });
     return result;
   };

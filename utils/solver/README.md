@@ -13,7 +13,8 @@ entry point. It never rejects.
 - `verdict`: `valid`, `invalid` or `unresolved`. A time limit (20 s to solve,
   15 s to load) or any failure is `unresolved`, never `invalid`.
 - `reason`: for `unresolved`, `load`, `timeout` or `error`.
-- `conflictCells`: for `invalid`, painted cells that cannot all be matched.
+- `conflictCells`: for `invalid`, painted cells that cannot all be matched. Not
+  searched for in a pattern with stripe rows, which the app does not highlight.
 - `notice`: for `valid`, set when the build leaves a painted end half-diamond
   unmatched. `notice.unproven` is set when that is not proven for every build
   (the work limit below was reached).
@@ -45,8 +46,9 @@ order: diamond sections (`main`, `gap`, as above) and single stripe rows
   kept on their chosen sides: 'required' (no build then has it on the preferred
   side) or 'changes' (it would take more side changes). In a pattern with no
   diamonds every build can be mirrored.
-- `build.sections` lists each section; `conflictStripes` and `sideChanges` are
-  set where they apply. `diagram.ts` does not draw sections yet.
+- `build.sections` lists each section; `sideChanges` is set where it applies.
+  An invalid pattern with stripe rows has no `conflictCells` or
+  `conflictStripes`. `diagram.ts` does not draw sections yet.
 
 ## Build
 

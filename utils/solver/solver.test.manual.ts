@@ -13,7 +13,7 @@ import { cloudSchemaTests } from '../cloudSchema.test.manual';
 import { knotTests, stripedArrowTests } from './knots.test.manual';
 import { spareTests } from './spare.test.manual';
 import { stripeTests, tied } from './stripes.test.manual';
-import type { Grids, PatternInput, SolveResult } from './types';
+import type { Grids, PatternInput, SolveResult, StripedInput } from './types';
 
 const backend = cadicalBackend();
 const run = (pattern: PatternInput, ms = 20_000) => analyze(pattern, backend, Date.now() + ms);
@@ -85,6 +85,20 @@ async function main() {
   check('invalid names its cells', b.conflictCells.length > 0 && b.build === null);
   check('invalid flags knots', toDiagramData(bad, b).invalidKnotKeys.size > 0);
   check('invalid claims no strings', toDiagramData(bad, b).start === null);
+
+  // with stripe rows nothing is highlighted, so nothing is searched for once
+  // "invalid" is proven: one solver, for the verdict
+  let solvers = 0;
+  const counting = { name: backend.name, create: () => (solvers++, backend.create()) };
+  const rows: StripedInput = { strings: 4, palette: ['R', 'B', 'G'], sections: [
+    { type: 'stripe', color: 'R' }, { type: 'stripe', color: 'B' }, { type: 'stripe', color: 'G' },
+    { type: 'stripe', color: 'R' }, { type: 'stripe', color: 'B' }, { type: 'stripe', color: 'G' },
+    { type: 'stripe', color: 'G' }, { type: 'stripe', color: 'B' }, { type: 'stripe', color: 'R' },
+  ] };
+  let partials = 0;
+  const s = await analyze(rows, counting, Date.now() + 20_000, () => partials++);
+  check('stripe pattern that cannot be tied', s.verdict === 'invalid', s.verdict);
+  check('stripe pattern: answered without a highlight search', solvers === 1 && partials === 0, `${solvers} solvers, ${partials} partial answers`);
 
   // valid with a notice: only an end middle half-diamond cannot match
   const small = (main: string[], gap: string[]) =>

@@ -63,9 +63,11 @@ export type SolveResult = {
   verdict: Verdict;
   reason?: UnresolvedReason; // unresolved only
   // invalid only: painted cells that cannot all be matched. Empty if they were
-  // not found within the time limit.
+  // not found within the time limit, and for patterns with stripe rows, where
+  // they are not searched for.
   conflictCells: CellRef[];
-  // invalid only: section numbers of the stripes among the conflicts
+  // invalid only: section numbers of the stripes among the conflicts (none is
+  // searched for yet)
   conflictStripes?: number[];
   // valid only: applies when the build leaves a painted end half-diamond
   // unmatched; cells lists them. unproven is set when the search reached its

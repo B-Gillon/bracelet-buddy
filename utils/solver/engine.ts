@@ -316,8 +316,8 @@ async function chooseBuild(lat: Lattice, backend: Backend, preferred: Side, dead
   }
 }
 
-// onInvalid fires as soon as a pattern is proven invalid, before the slower
-// search for the conflict cells.
+// onInvalid fires as soon as a pattern is proven invalid, if a slower search
+// for the conflict cells follows.
 export async function analyze(
   pattern: SolverInput,
   backend: Backend,
@@ -332,10 +332,14 @@ export async function analyze(
   const status = await verdictOf(lat, backend, deadline);
   if (status === 'unsat') {
     out.verdict = 'invalid';
-    onInvalid?.(finish());
-    const conflict = await conflictOf(lat, backend, deadline);
-    out.conflictCells = conflict.cells;
-    if (lat.sectioned) out.conflictStripes = conflict.stripes;
+    // The app highlights nothing in a pattern with stripe rows, so such a
+    // pattern is answered at once.
+    if (!lat.stripes.length) {
+      onInvalid?.(finish());
+      const conflict = await conflictOf(lat, backend, deadline);
+      out.conflictCells = conflict.cells;
+      if (lat.sectioned) out.conflictStripes = conflict.stripes;
+    }
   } else if (status === 'sat') {
     const preferred = ('sections' in pattern && pattern.preferredSide) || 'left';
     const conflictLimit = limits.halfDiamondConflicts ?? HALF_DIAMOND_CONFLICT_LIMIT;

@@ -177,7 +177,7 @@ export async function stripeTests(check: Check, run: Run) {
   await valid('5 colors, 12 single rows', striped(12, stripes('RBGYPRBGYPRB')));
   const long = await run(striped(12, stripes('RBGYPRBGYPRBGYP')));
   check('stripes: row 13 cannot differ from row 1', long.verdict === 'invalid', long.verdict);
-  check('stripes: conflict names the stripes', (long.conflictStripes?.length ?? 0) >= 2 && long.conflictCells.length === 0);
+  check('stripes: no highlights are searched for', !long.conflictStripes?.length && long.conflictCells.length === 0);
 
   // same string straight back, where nothing else works
   const back = await valid('turn back', striped(2, stripes('RRBBR')));
@@ -216,7 +216,7 @@ export async function stripeTests(check: Check, run: Run) {
       if (result.verdict !== 'valid' || replay(pattern, result) || result.sideChanges !== best.changes || sidesOf(result) !== best.sides) wrong++;
     } else {
       counted.invalid++;
-      if (result.verdict !== 'invalid' || !result.conflictStripes?.length) wrong++;
+      if (result.verdict !== 'invalid' || result.conflictStripes?.length || result.conflictCells.length) wrong++;
     }
   }
   check('stripes: 400 random patterns agree with brute force', wrong === 0, `${wrong} differ`);
@@ -278,7 +278,7 @@ export async function stripeTests(check: Check, run: Run) {
   // three colors in a row need three strings that the knots do not
   const crowded = await run(striped(4, [block(2, 1, 'R'), ...stripes('BGY')]));
   check('stripes: not enough spare strings is invalid', crowded.verdict === 'invalid', crowded.verdict);
-  check('stripes: conflict names stripes and cells', (crowded.conflictStripes?.length ?? 0) > 0 && crowded.conflictCells.some((c) => c.section === 0));
+  check('stripes: a mixed pattern gets no highlights either', !crowded.conflictStripes?.length && crowded.conflictCells.length === 0);
 
   // diamonds and stripes against brute force (verdict only)
   const cell = () => (random(5) ? 'R' : 'B');
