@@ -1,6 +1,7 @@
 import { Dispatch, SetStateAction } from 'react';
 import { DualGrid, PatternConfig } from '../types/pattern';
 import { shiftStripes, clampStripes } from '../utils/stripes';
+import type { Growth } from '../utils/sizeLimits';
 
 // Row/column resize operations for BuildScreen - each one pushes an undo
 // step, mutates dualGrid (adding a row/column of blanks, or trimming one),
@@ -13,9 +14,12 @@ export function useGridDimensions(
   config: PatternConfig,
   onConfigChange: (config: PatternConfig) => void,
   setDualGrid: Dispatch<SetStateAction<DualGrid>>,
-  pushHistory: (snapshot?: DualGrid) => void
+  pushHistory: (snapshot?: DualGrid) => void,
+  // which adds the size limit allows (the unused BuildScreenOLD has no limit)
+  growth: Growth = { width: true, lengthLeft: true, lengthRight: true }
 ) {
   function addRowTop() {
+    if (!growth.width) return;
     pushHistory();
     const newMainRow = Array.from({ length: config.cols }, (): null => null);
     const newGapRow  = Array.from({ length: config.cols + 1 }, (): null => null);
@@ -31,6 +35,7 @@ export function useGridDimensions(
   }
 
   function addRowBottom() {
+    if (!growth.width) return;
     pushHistory();
     const newMainRow = Array.from({ length: config.cols }, (): null => null);
     const newGapRow  = Array.from({ length: config.cols + 1 }, (): null => null);
@@ -46,6 +51,7 @@ export function useGridDimensions(
   }
 
   function increaseLength() {
+    if (!growth.lengthRight) return;
     pushHistory();
     setDualGrid(prev => ({
       ...prev,
@@ -68,6 +74,7 @@ export function useGridDimensions(
   }
 
   function addColumnLeft() {
+    if (!growth.lengthLeft) return;
     pushHistory();
     setDualGrid(prev => ({
       ...prev,

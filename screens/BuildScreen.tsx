@@ -25,6 +25,7 @@ import { stripesField } from '../utils/stripes';
 import { hasStripes, toSolverGrids, unpaintedCount } from '../utils/stripeSections';
 import { checkBuildability } from '../utils/solver/checkBuildability';
 import GridEdgeControls from '../components/GridEdgeControls';
+import { allowedGrowth, canAddStripe, currentSizeLimit } from '../utils/sizeLimits';
 import BuildScreenHeader from '../components/BuildScreenHeader';
 import {
   StartOverConfirmModal,
@@ -732,10 +733,11 @@ export default function BuildScreen({
   // Mechanical row/column add-or-remove operations - extracted to
   // useGridDimensions since they don't interact with tool/selection state,
   // just dualGrid + config together.
+  const growth = allowedGrowth(dualGrid, currentSizeLimit());
   const {
     addRowTop, removeRowTop, addRowBottom, removeRowBottom,
     increaseLength, decreaseLength, addColumnLeft, removeColumnLeft,
-  } = useGridDimensions(config, onConfigChange, setDualGrid, pushHistory);
+  } = useGridDimensions(config, onConfigChange, setDualGrid, pushHistory, growth);
 
   function handleClear() {
     pushHistory();
@@ -745,7 +747,7 @@ export default function BuildScreen({
   }
 
   function handleAddStripe(after: number) {
-    if (floatingOp) return;
+    if (floatingOp || !canAddStripe(dualGrid, after, currentSizeLimit())) return;
     pushHistory();
     const color = palette[selectedColorIdx] ?? null;
     setDualGrid(prev => ({
@@ -1119,6 +1121,7 @@ export default function BuildScreen({
                 axis="row"
                 onDecrease={removeRowTop}
                 onIncrease={addRowTop}
+                increaseDisabled={!growth.width}
                 decreaseTitle="Remove the top row"
                 increaseTitle="Add a row to the top"
               />
@@ -1128,6 +1131,7 @@ export default function BuildScreen({
                   axis="column"
                   onDecrease={removeColumnLeft}
                   onIncrease={addColumnLeft}
+                  increaseDisabled={!growth.lengthLeft}
                   decreaseTitle="Remove a column from the left"
                   increaseTitle="Add a column to the left"
                 />
@@ -1172,6 +1176,7 @@ export default function BuildScreen({
                   axis="column"
                   onDecrease={decreaseLength}
                   onIncrease={increaseLength}
+                  increaseDisabled={!growth.lengthRight}
                   decreaseTitle="Remove a column from the right"
                   increaseTitle="Add a column to the right"
                 />
@@ -1188,6 +1193,7 @@ export default function BuildScreen({
                 axis="row"
                 onDecrease={removeRowBottom}
                 onIncrease={addRowBottom}
+                increaseDisabled={!growth.width}
                 decreaseTitle="Remove the bottom row"
                 increaseTitle="Add a row to the bottom"
               />

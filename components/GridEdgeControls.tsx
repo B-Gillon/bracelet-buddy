@@ -11,12 +11,14 @@ export default function GridEdgeControls({
   onIncrease,
   decreaseTitle,
   increaseTitle,
+  increaseDisabled,
   axis,
 }: {
   onDecrease: () => void;
   onIncrease: () => void;
   decreaseTitle: string;
   increaseTitle: string;
+  increaseDisabled?: boolean; // at the size limit
   axis: 'row' | 'column'; // 'row' = horizontal pair (top/bottom edges), 'column' = vertical pair (left/right edges)
 }) {
   const { theme } = useTheme();
@@ -33,7 +35,15 @@ export default function GridEdgeControls({
       <TouchableOpacity {...reach(true)} style={s.edgeBtn} onPress={onDecrease} {...({ title: decreaseTitle } as any)}>
         <Text style={s.edgeBtnTxt}>-</Text>
       </TouchableOpacity>
-      <TouchableOpacity {...reach(false)} style={s.edgeBtn} onPress={onIncrease} {...({ title: increaseTitle } as any)}>
+      <TouchableOpacity
+        {...reach(false)}
+        style={[s.edgeBtn, increaseDisabled && s.edgeBtnDisabled]}
+        onPress={onIncrease}
+        disabled={increaseDisabled}
+        // the role is what lets a screen reader say it is disabled
+        accessibilityRole="button"
+        {...({ title: increaseTitle } as any)}
+      >
         <Text style={s.edgeBtnTxt}>+</Text>
       </TouchableOpacity>
     </View>
@@ -49,6 +59,7 @@ function makeStyles(theme: Theme) {
       borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surfaceMuted,
       alignItems: 'center', justifyContent: 'center',
     },
+    edgeBtnDisabled: { opacity: 0.35 },
     edgeBtnTxt: { fontSize: 14, fontWeight: '700', color: theme.textMuted },
   });
 }

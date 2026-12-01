@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Theme } from '../constants/theme';
 import { isPatternNameTaken } from '../utils/patterns';
+import { currentSizeLimit, newPatternSize } from '../utils/sizeLimits';
 
 // Styles object type inferred from makeStyles below - Stepper is only ever
 // used inside this file, so it's simplest to just hand it the same styles
@@ -49,8 +50,9 @@ export default function NewPatternScreen({
   const s = useMemo(() => makeStyles(theme), [theme]);
   const [name, setName]           = useState('');
   const [colorCount, setColorCount] = useState(4);
-  const [cols, setCols]           = useState(40);
-  const [rows, setRows]           = useState(6);
+  const limit = currentSizeLimit();
+  const [cols, setCols]           = useState(newPatternSize(limit).length);
+  const [rows, setRows]           = useState(newPatternSize(limit).width);
   const [nameStatus, setNameStatus] = useState<
     'idle' | 'checking' | 'available' | 'taken' | 'error'
   >('idle');
@@ -127,8 +129,8 @@ export default function NewPatternScreen({
 
       <View style={s.stepperStack}>
         <Stepper label="# Of Colors" value={colorCount} min={2} max={10} onChange={setColorCount} s={s} />
-        <Stepper label="Length"      value={cols}        min={4} max={100} onChange={setCols} s={s} />
-        <Stepper label="Width"       value={rows}        min={2} max={30}  onChange={setRows} s={s} />
+        <Stepper label="Length"      value={cols}        min={4} max={limit.length} onChange={setCols} s={s} />
+        <Stepper label="Width"       value={rows}        min={2} max={limit.width} onChange={setRows} s={s} />
       </View>
 
       <TouchableOpacity
