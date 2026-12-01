@@ -196,7 +196,7 @@ export default function BuildCenterScreen({
   const canCheck = !!detailGrid && !!detailConfig && unpainted === 0;
 
   const { profile, loading: profileLoading } = useProfile();
-  const { result, buildGrid, changed, restart, keep } = useBuildSnapshot({
+  const { result, buildGrid, changed, searching, restart, keep } = useBuildSnapshot({
     userId: user?.id ?? null,
     clientId: target?.clientId ?? null,
     grid: detailGrid,
@@ -524,7 +524,12 @@ export default function BuildCenterScreen({
                 ) : (
                   <View style={s.blockedWrapper}>
                     <Text style={s.blockedTitle}>This Pattern Can't Be Tied As Painted</Text>
-                    {!striped && result && result.conflictCells.length > 0 ? (
+                    {searching ? (
+                      // proven, with the cells to highlight still being looked for
+                      <TouchableOpacity {...tapTarget(undefined, 5)} style={s.blockedBtn} onPress={() => onOpenInDesignCenter(target.clientId)}>
+                        <Text style={s.blockedBtnTxt}>Back to Design Center</Text>
+                      </TouchableOpacity>
+                    ) : !striped && result && result.conflictCells.length > 0 ? (
                       <>
                         <Text style={s.blockedText}>
                           {result.conflictCells.length === 1

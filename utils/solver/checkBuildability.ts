@@ -29,6 +29,9 @@ export type CheckOptions = {
   loadLimitMs?: number;
   createWorker?: () => WorkerLike;
   preferredSide?: Side; // stripe patterns only
+  // proven invalid, with the cells to highlight still being looked for; the
+  // answer the promise resolves with follows
+  onInvalid?: (partial: SolveResult) => void;
 };
 
 // null where there are no web workers (a native build): the answer is then
@@ -92,7 +95,10 @@ export function checkBuildability(
             ? { strings: grids.strings, sections: grids.sections, palette, preferredSide: options.preferredSide }
             : { main: grids.main, gap: grids.gap, palette };
         worker?.postMessage({ pattern, timeLimitMs });
-      } else if (data.type === 'invalid') best = data.result;
+      } else if (data.type === 'invalid') {
+        best = data.result;
+        if (!done) options.onInvalid?.(best);
+      }
       // the solver itself only gives up when its time is spent
       else if (data.type === 'done')
         finish(data.result.verdict === 'unresolved' ? { ...data.result, reason: 'timeout' } : data.result);

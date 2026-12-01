@@ -23,6 +23,7 @@ type State = {
   result: SolveResult | null;
   buildGrid: DualGrid | null; // set when the build shown is for an earlier painting
   asking: BuildSnapshot | null; // the saved build, while asking whether to restart
+  searching?: boolean; // invalid, and the cells to highlight are not known yet
 };
 
 // The build Build Center shows: the saved one while it still ties the painting,
@@ -75,7 +76,14 @@ export function useBuildSnapshot(options: {
         return;
       }
       const { grids, offsets } = toSolverGrids(grid);
-      const answer = await checkBuildability(grids, palette, { signal: abort.signal, preferredSide });
+      const answer = await checkBuildability(grids, palette, {
+        signal: abort.signal,
+        preferredSide,
+        onInvalid: partial => {
+          if (abort.signal.aborted) return;
+          setState({ grid, result: toStoredCells(partial, offsets), buildGrid: null, asking: null, searching: true });
+        },
+      });
       if (abort.signal.aborted) return;
       const result = toStoredCells(answer, offsets);
       setState({ grid, result, buildGrid: null, asking: null });
@@ -116,6 +124,7 @@ export function useBuildSnapshot(options: {
     result: current?.result ?? null,
     buildGrid: current?.buildGrid ?? null,
     changed: !!current?.asking,
+    searching: !!current?.searching,
     restart,
     keep,
   };

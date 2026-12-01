@@ -15,6 +15,9 @@ entry point. It never rejects.
 - `reason`: for `unresolved`, `load`, `timeout` or `error`.
 - `conflictCells`: for `invalid`, painted cells that cannot all be matched. Not
   searched for in a pattern with stripe rows, which the app does not highlight.
+  The search gets `HIGHLIGHT_LIMIT_MS` (3 s, `engine.ts`) after "invalid" is
+  proven; if it does not finish, there are none. The `onInvalid` option hears
+  "invalid" before the search.
 - `notice`: for `valid`, set when the build leaves a painted end half-diamond
   unmatched. `notice.unproven` is set when that is not proven for every build
   (the work limit below was reached).

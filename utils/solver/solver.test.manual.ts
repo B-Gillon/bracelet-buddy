@@ -7,7 +7,7 @@ import { edgeKey } from '../patternValidity';
 import { cadicalBackend } from './backends/cadical';
 import { checkBuildability, type WorkerLike } from './checkBuildability';
 import { toDiagramData } from './diagram';
-import { analyze } from './engine';
+import { analyze, HIGHLIGHT_LIMIT_MS } from './engine';
 import { rawRows, unpaintedCells } from './lattice';
 import { cloudSchemaTests } from '../cloudSchema.test.manual';
 import { knotTests, stripedArrowTests } from './knots.test.manual';
@@ -85,6 +85,8 @@ async function main() {
   check('invalid names its cells', b.conflictCells.length > 0 && b.build === null);
   check('invalid flags knots', toDiagramData(bad, b).invalidKnotKeys.size > 0);
   check('invalid claims no strings', toDiagramData(bad, b).start === null);
+
+  await highlightLimit(bad);
 
   // with stripe rows nothing is highlighted, so nothing is searched for once
   // "invalid" is proven: one solver, for the verdict
@@ -180,6 +182,17 @@ async function main() {
     }),
   });
   check('proven invalid survives a crash', proven.verdict === 'invalid' && proven.reason === undefined);
+  const heard: string[] = [];
+  const early = { ...b, conflictCells: [] };
+  const final = await checkBuildability(plain, plain.palette, {
+    onInvalid: (p) => heard.push(`first ${p.verdict} ${p.conflictCells.length}`),
+    createWorker: ready((w) => {
+      w.onmessage?.({ data: { type: 'invalid', result: early } });
+      w.onmessage?.({ data: { type: 'done', result: b } });
+    }),
+  });
+  heard.push(`then ${final.verdict} ${final.conflictCells.length > 0}`);
+  check('"invalid" is passed on before the highlights', heard.join(', ') === 'first invalid 0, then invalid true', heard.join(', '));
 
   await golden();
   await stripeTests(check, (pattern) => analyze(pattern, backend, Date.now() + 20_000));
@@ -194,6 +207,41 @@ async function main() {
   await cloudSchemaTests(check);
   console.log(`${passed} passed, ${failed} failed`);
   if (failed) (globalThis as any).process.exitCode = 1;
+}
+
+// "invalid" is announced as soon as it is proven; the cells to highlight follow
+// within their own limit, or not at all.
+async function highlightLimit(bad: PatternInput) {
+  const partial: SolveResult[] = [];
+  const none = await analyze(bad, backend, Date.now() + 20_000, (p) => partial.push(p), { highlightMs: 0 });
+  check('highlight limit: "invalid" is announced first', partial.length === 1 && partial[0].verdict === 'invalid' && !partial[0].conflictCells.length);
+  check('highlight limit: reached means no highlights', none.verdict === 'invalid' && none.conflictCells.length === 0);
+
+  // the second solver made is the one that narrows down the cells
+  const watched = (stopAfter: number, deadlines: number[]) => {
+    let made = 0;
+    return {
+      name: backend.name,
+      create: async () => {
+        const sat = await backend.create();
+        if (++made !== 2) return sat;
+        let solves = 0;
+        return {
+          ...sat,
+          solve: (assumptions: number[], deadline: number) => {
+            deadlines.push(deadline - Date.now());
+            return ++solves > stopAfter ? ('unknown' as const) : sat.solve(assumptions, deadline);
+          },
+        };
+      },
+    };
+  };
+  const cut = await analyze(bad, watched(2, []), Date.now() + 20_000);
+  check('highlight limit: cut part way shows none, not a larger set', cut.verdict === 'invalid' && cut.conflictCells.length === 0, `${cut.conflictCells.length} cells`);
+  const left: number[] = [];
+  const full = await analyze(bad, watched(1_000, left), Date.now() + 20_000);
+  check('highlight limit: the search has 3 seconds of the 20',
+    HIGHLIGHT_LIMIT_MS === 3_000 && full.conflictCells.length > 0 && left.length > 0 && Math.max(...left) <= 3_000, `${Math.max(...left)} ms`);
 }
 
 // A buildable pattern (made up) on which showing whether one end half-diamond

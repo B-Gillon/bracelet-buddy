@@ -106,8 +106,13 @@ async function verdictOf(lat: Lattice, backend: Backend, deadline: number) {
   }
 }
 
+// SETTING: how long to look for the cells to highlight once "invalid" is proven.
+// If it is reached, nothing is highlighted.
+export const HIGHLIGHT_LIMIT_MS = 3_000;
+
 // An irreducible set of painted cells and stripes that cannot all be kept (not
-// unique).
+// unique). Empty if the deadline cut the search short: a set that is still being
+// narrowed depends on the device's speed.
 async function conflictOf(lat: Lattice, backend: Backend, deadline: number) {
   const none = { cells: [], stripes: [] as number[] };
   const nodes = verdictNodes(lat);
@@ -131,6 +136,7 @@ async function conflictOf(lat: Lattice, backend: Backend, deadline: number) {
       const drop = new Set(open.slice(0, block));
       const rest = chosen.filter((lit) => !drop.has(lit));
       const status = m.sat.solve(rest, deadline);
+      if (status === 'unknown') return none;
       if (status === 'unsat') {
         const smaller = new Set([...coreOf(rest), ...needed]);
         chosen = rest.filter((lit) => smaller.has(lit));
@@ -323,7 +329,7 @@ export async function analyze(
   backend: Backend,
   deadline: number,
   onInvalid?: (partial: SolveResult) => void,
-  limits: { halfDiamondConflicts?: number } = {}, // tests only; the app uses the settings
+  limits: { halfDiamondConflicts?: number; highlightMs?: number } = {}, // tests only; the app uses the settings
 ): Promise<SolveResult> {
   const started = Date.now();
   const out = unresolvedResult();
@@ -336,7 +342,8 @@ export async function analyze(
     // pattern is answered at once.
     if (!lat.stripes.length) {
       onInvalid?.(finish());
-      const conflict = await conflictOf(lat, backend, deadline);
+      const until = Math.min(deadline, Date.now() + (limits.highlightMs ?? HIGHLIGHT_LIMIT_MS));
+      const conflict = await conflictOf(lat, backend, until);
       out.conflictCells = conflict.cells;
       if (lat.sectioned) out.conflictStripes = conflict.stripes;
     }
