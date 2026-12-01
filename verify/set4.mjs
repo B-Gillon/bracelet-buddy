@@ -124,6 +124,8 @@ export async function set4(args, { log, solve, direct, asInput, bundle }) {
   for (const f of failures.slice(0, 20)) log(`    FAILED ${f}`);
   const choiceFailed = new Set(wrongChoice.map((w) => w.split(' ')[1])).size;
   log(`  witness check: patterns with a choice proven wrong: ${choiceFailed}`);
+  const noticed = measured.filter((e) => e.group === 'generated' && e.result.notice?.applies);
+  log(`  answers with a notice: ${noticed.length}, of which not proven (work limit reached): ${noticed.filter((e) => e.result.notice.unproven).length}`);
   for (const text of wrongChoice.slice(0, 10)) log(`    FAILED ${text}`);
 
   // ---- not known to be buildable ----
@@ -186,11 +188,18 @@ export async function set4(args, { log, solve, direct, asInput, bundle }) {
   log('5. Same pattern, same answer (build, notice, side changes and highlights)');
   const cut = measured.filter((e) => e.cut);
   const again = single ? [...measured] : [...measured.filter((e) => !e.cut), ...cut.slice(0, 5)];
+  let highlightOnce = 0;
   const result = { fresh: { n: 0, same: 0 }, cut: { n: 0, same: 0 }, shared: { n: 0, same: 0 }, short: { n: 0, unresolved: 0, same: 0 } };
   const differences = [];
   const compare = (key, entry, second, how) => {
     result[key].n++;
-    if (fingerprint(second) === fingerprint(entry.result)) result[key].same++;
+    // the cells have their own time limit: found one time and not the other is
+    // allowed, two different sets are not
+    const found = (r) => (r.conflictCells?.length ?? 0) > 0;
+    if (second.verdict === 'invalid' && entry.result.verdict === 'invalid' && found(second) !== found(entry.result)) {
+      highlightOnce++;
+      result[key].same++;
+    } else if (fingerprint(second) === fingerprint(entry.result)) result[key].same++;
     else {
       const cells = (r) => `${r.verdict}, ${r.conflictCells?.length ?? 0} cells and ${r.conflictStripes?.length ?? 0} stripes highlighted`;
       differences.push({ key, text: `${how}: ${entry.group}, seed ${entry.pattern.seed} (${size(entry.pattern)}): ${cells(entry.result)} then ${cells(second)}` });
@@ -215,6 +224,7 @@ export async function set4(args, { log, solve, direct, asInput, bundle }) {
   line('solved again by a reused solver, in reverse order', result.shared);
   log(`  with 30% and 70% of the time it needed: ${result.short.n} tries, ${result.short.unresolved} unresolved, ${result.short.same} identical, ${result.short.n - result.short.unresolved - result.short.same} different`);
   line(`answers that reached the ${args.timeout} s limit, solved again (${cut.length} reached it)`, result.cut);
+  log(`  of those, highlights found one time and not the other (their time limit): ${highlightOnce}`);
   for (const d of differences.slice(0, 20)) log(`    DIFFERENT ${d.text}`);
   problems += differences.length;
   const hash = createHash('sha256');
@@ -239,20 +249,40 @@ export async function set4(args, { log, solve, direct, asInput, bundle }) {
       log(`      solver memory median ${mb(median(wasm))}, most ${mb(max(wasm))}; heap most ${mb(max(heap))}`);
       const bad = rows.filter((e) => e.result.verdict === 'invalid');
       if (bad.length) {
-        const proven = bad.map((e) => e.provenAt).filter((x) => x !== undefined);
+        // with no search for cells, "invalid" is first heard with the answer
+        const proven = bad.map((e) => e.provenAt ?? e.solving);
         log(`      invalid ${bad.length}: proven median ${secs(median(proven))}, slowest ${secs(max(proven))}; answered median ${secs(median(bad.map((e) => e.solving)))}, slowest ${secs(max(bad.map((e) => e.solving)))}`);
       }
     }
     const slow = some.reduce((a, b) => (b.solving > a.solving ? b : a));
     const wall = some.reduce((a, b) => (b.wall > a.wall ? b : a));
     log(`    slowest: ${secs(slow.solving)} (seed ${slow.pattern.seed}, ${size(slow.pattern)}); including loading the solver: ${secs(wall.wall)}`);
-    const bad = some.filter((e) => e.result.verdict === 'invalid');
-    if (bad.length) {
-      const late = bad.filter((e) => e.cut);
-      log(`    highlights: ${late.length} of ${bad.length} "invalid" answers were cut off by the limit while shrinking them`);
-      for (const e of late.slice(0, 10)) log(`      seed ${e.pattern.seed} (${size(e.pattern)}): proven ${secs(e.provenAt)}, ${e.result.conflictCells.length} cells, ${e.result.conflictStripes?.length ?? 0} stripes`);
+    const plain = some.filter((e) => e.result.verdict === 'invalid' && e.pattern.kind === 'plain');
+    if (plain.length) {
+      const bare = plain.filter((e) => !e.result.conflictCells.length);
+      log(`    highlights, plain "invalid" answers: ${plain.length - bare.length} found, ${bare.length} none (time limit)`);
     }
   }
+
+  // ---- tail times by size ----
+  log();
+  log('7. Size against tail time: every first solve of that size, whole answer, solver\'s own clock');
+  const at = (list, share) => [...list].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * share))];
+  const row = (cells) => log(`  ${cells[0].padEnd(24)}${cells.slice(1).map((c) => String(c).padStart(11)).join('')}`);
+  row(['size', 'solves', 'median', '95th', '99th', 'slowest', 'over 5 s', 'unresolved']);
+  for (const [name, rows] of [...LARGE_CLASSES.map((c) => [classOf(c), measured.filter((e) => e.pattern.class === classOf(c))]), ['all sizes', measured]]) {
+    if (!rows.length) continue;
+    const t = rows.map((e) => e.solving);
+    row([name, rows.length, secs(median(t)), secs(at(t, 0.95)), secs(at(t, 0.99)), secs(max(t)), t.filter((x) => x > 5).length, rows.filter((e) => e.result.verdict === 'unresolved').length]);
+  }
+  for (const verdict of ['valid', 'invalid']) {
+    const t = measured.filter((e) => e.result.verdict === verdict).map((e) => (verdict === 'invalid' ? e.provenAt ?? e.solving : e.solving));
+    if (t.length) log(`  "${verdict}" ${verdict === 'invalid' ? 'first heard' : 'answered'}: median ${secs(median(t))}, 99th ${secs(at(t, 0.99))}, slowest ${secs(max(t))}`);
+  }
+  const slow5 = measured.filter((e) => e.solving > 5).map((e) => `${e.group} seed ${e.pattern.seed} (${e.pattern.kind}, ${e.result.verdict}) ${secs(e.solving)}`);
+  log(`  every solve over 5 s: ${slow5.length ? '' : 'none'}`);
+  for (const text of slow5) log(`    ${text}`);
+  log();
 
   // the whole process, one pattern alone: the heaviest of each size
   log('  Whole process peak memory, one pattern solved alone (the one that used most solver memory in its size)');
